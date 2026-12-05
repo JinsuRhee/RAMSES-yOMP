@@ -586,6 +586,13 @@ subroutine sub2_init_readparam()
         call sub2_cleanstop()
     end if
 
+    if(sub2_foutput < 0) then
+        if(sub2_ramparam%myid .eq. 1) then
+            call sub2_log('sub2_foutput must be >= 0', 'sub2_init_readparam')
+        end if
+        call sub2_cleanstop()
+    end if
+
     if(sub2_poisson_every < 1) then
         if(sub2_ramparam%myid .eq. 1) then
             call sub2_log('sub2_poisson_every must be >= 1', 'sub2_init_readparam')

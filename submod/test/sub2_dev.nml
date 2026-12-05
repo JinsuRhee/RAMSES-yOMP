@@ -11,6 +11,7 @@ sub2_poisson_type='mg'
 sub2_poisson_tol=1.0e-6
 sub2_poisson_maxiter=2000
 sub2_poisson_every=1
+sub2_foutput=0
 sub2_time_integ='kdk'
 sub2_courant_factor=0.5
 sub2_restart_dir=''

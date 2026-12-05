@@ -180,6 +180,9 @@ module sub2_commons
         !! analytic potential of type -gravity_type, gravity_params; sub2_extpot):
         !! ext_type = 0 none, 3 Hernquist; ext_par = gravity_params
         integer :: ext_type = 0
+        !! RAMSES clock (sub2_updatetime): time (code unit) and coarse step counter
+        real(sub2_dp) :: t = 0.0D0
+        integer :: nstep_coarse = 0
         real(sub2_dp), dimension(1:10) :: ext_par = 0.0D0
     end type sub2_ramsestype
 

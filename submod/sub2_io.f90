@@ -401,3 +401,101 @@ subroutine sub2_restart_write(filedir, nchar)
     close(ilun)
 
 end subroutine sub2_restart_write
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Snapshot of the grids of this rank (sub2_coarse, every sub2_foutput coarse steps;
+!! COLLECTIVE: every rank writes its file, rank 1 the index). Lighter than the
+!! restart output (no ghosts, no time-extrapolation state), and not a restart point.
+!!   sub2_snap/snap_<nstep_coarse, 7 digits>.out<rank, 5 digits>, stream (no records):
+!!     int32  version (1), ngrid, N, ndim, nstep_coarse, rank
+!!     real64 t, aexp, L (box), dx                         (code units, RAMSES clock)
+!!     per grid:
+!!       int32  sink id
+!!       real64 x_sink(3), v_sink(3), M_sink, v_frame(3), acc_m, acc_mdotstep, fb_x,
+!!              fb_e, fb_ewait, fb_esave, fb_ejet, fb_mjet, cool_e        (19 values)
+!!       real32 rho, vx, vy, vz (lab frame), P, phi: N^ndim values each, x fastest
+!!   sub2_snap/index.txt (rank 1, appended): nstep_coarse, t, aexp, number of grids
+!!   Reader: submod/utils/sub2_snap.py
+subroutine sub2_snapshot()
+    use sub2_commons
+#ifndef WITHOUTMPI
+    use mpi_mod
+#endif
+    implicit none
+
+    integer :: ilun, ig, i, j, k, key, nj, nk, ngtot, iv, n3, l
+    character(len=7) :: cstep
+    character(len=5) :: crank
+    character(len=128) :: filename
+    logical, save :: mkdir_done = .false.
+    real(sub2_dp) :: rho, gam
+    real(sub2_dp), dimension(1:3) :: vf, v
+    real(4), dimension(:,:), allocatable :: w
+#ifndef WITHOUTMPI
+    integer :: info
+#endif
+
+    if(.not. mkdir_done) then
+        if(sub2_ramparam%myid == 1) call execute_command_line('mkdir -p sub2_snap')
+        mkdir_done = .true.
+    end if
+#ifndef WITHOUTMPI
+    call MPI_BARRIER(MPI_COMM_WORLD, info)
+#endif
+    write(cstep, '(I7.7)') sub2_ramparam%nstep_coarse
+    write(crank, '(I5.5)') sub2_ramparam%myid
+    filename = 'sub2_snap/snap_'//cstep//'.out'//crank
+    gam = sub2_ramparam%gamma
+    nj = merge(sub2_nn, 1, sub2_ndim >= 2)
+    nk = merge(sub2_nn, 1, sub2_ndim >= 3)
+    n3 = sub2_nn*nj*nk
+    allocate(w(1:n3, 1:6))
+
+    open(newunit=ilun, file=trim(filename), access='stream', form='unformatted', status='replace', action='write')
+    write(ilun) 1_4, int(sub2_info%indend, 4), int(sub2_nn, 4), int(sub2_ndim, 4), &
+        & int(sub2_ramparam%nstep_coarse, 4), int(sub2_ramparam%myid, 4)
+    write(ilun) sub2_ramparam%t, sub2_ramparam%aexp, sub2_info%boxlen, sub2_info%dx
+    do ig=1, sub2_info%indend
+        associate(g => sub2_array(ig), s => sub2_sinkarray(sub2_array(ig)%sink_ind))
+        vf = g%vframe
+        l = 0
+        do k=1, nk
+            do j=1, nj
+                do i=1, sub2_nn
+                    l = l + 1
+                    key = sub2_keynto1(i, j, k)
+                    rho = g%hydro(key,1)
+                    v = 0.0D0
+                    v(1:sub2_ndim) = g%hydro(key,2:1+sub2_ndim)/rho
+                    w(l,1) = real(rho, 4)
+                    w(l,2:4) = real(v + vf, 4)
+                    w(l,5) = real((gam - 1.0D0)*(g%hydro(key,sub2_ndim+2) - 0.5D0*rho*sum(v**2)), 4)
+                    w(l,6) = real(g%phi(key), 4)
+                end do
+            end do
+        end do
+        write(ilun) int(g%sink_id, 4)
+        write(ilun) s%sink_pos, s%sink_vel, s%sink_mass, vf, g%acc_m, g%acc_mdotstep, min(g%fb_x, 1.0D30), &
+            & g%fb_e, g%fb_ewait, g%fb_esave, g%fb_ejet, g%fb_mjet, g%cool_e
+        do iv=1, 6
+            write(ilun) w(:,iv)
+        end do
+        end associate
+    end do
+    close(ilun)
+    deallocate(w)
+
+    !! index (rank 1)
+    ngtot = sub2_info%indend
+#ifndef WITHOUTMPI
+    call MPI_ALLREDUCE(sub2_info%indend, ngtot, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, info)
+#endif
+    if(sub2_ramparam%myid == 1) then
+        open(newunit=ilun, file='sub2_snap/index.txt', status='unknown', position='append', action='write')
+        write(ilun, '(i8,2es22.14,i8)') sub2_ramparam%nstep_coarse, sub2_ramparam%t, sub2_ramparam%aexp, ngtot
+        close(ilun)
+    end if
+
+end subroutine sub2_snapshot

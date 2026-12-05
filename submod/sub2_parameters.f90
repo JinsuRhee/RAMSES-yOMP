@@ -136,6 +136,12 @@ module sub2_parameters
     !! sub2_coarse always writes the summary of the fine steps of the last coarse step.
     integer ::sub2_log_fine = 0                      ! >= 0
 
+    !! Snapshots of the grids (sub2_snapshot), independent of the RAMSES outputs: every
+    !! sub2_foutput coarse steps (RAMSES nstep_coarse, at the start of the coarse step,
+    !! after sub2_coarse has created / removed the grids) each rank writes
+    !! sub2_snap/snap_<nstep_coarse>.out<rank>; 0 = off
+    integer ::sub2_foutput = 0                       ! >= 0
+
     !! Sub-cycle guard: a grid that needs more than sub2_nsub_max sub-steps in one
     !! fine step stops the run (dt collapse)
     integer ::sub2_nsub_max = 100000                 ! >= 1
@@ -237,7 +243,7 @@ module sub2_parameters
         & sub2_debug_bc, sub2_bc_massnb, sub2_mp_lmax, sub2_mp_exact, sub2_bc_tinterp, sub2_bc_atm, sub2_restart_dir, &
         & sub2_poisson_type, sub2_poisson_tol, sub2_poisson_maxiter, sub2_poisson_every, sub2_time_integ, &
         & sub2_riemann, sub2_slope_type, &
-        & sub2_courant_factor, sub2_log_fine, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
+        & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
         & sub2_gravity, sub2_accretion, sub2_acc_rcells, sub2_acc_alpha, sub2_active, sub2_restrict, sub2_fb_rcells
 
 end module sub2_parameters

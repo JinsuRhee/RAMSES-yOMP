@@ -66,6 +66,8 @@ module amr_commons
     real(dp)           :: z_ave = 0.0D0, T2max = huge(1.0D0), omega_b = 0.045D0, h0 = 1.0D0
     integer, parameter :: ndust = 0, nchem = 0
     logical            :: stub_cpusplit = .false.     ! test: domains are x slabs (test_cpusplit), else rank 1
+    real(dp)           :: t = 0.0D0                  ! RAMSES time (sub2_updatetime)
+    integer            :: nstep_coarse = 0           ! RAMSES coarse step counter (sub2_foutput)
     end module amr_commons
 
 module pm_commons

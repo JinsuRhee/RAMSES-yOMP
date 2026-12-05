@@ -115,6 +115,12 @@ subroutine sub2_coarse()
     !!----- Time step limit for the next RAMSES fine step (new grids; collective)
     if(sub2_nsub_cap > 0) call sub2_dtcap_update()
 
+    !!----- Snapshot of the grids every sub2_foutput coarse steps (collective)
+    if(sub2_foutput > 0) then
+        call sub2_updatetime()
+        if(mod(sub2_ramparam%nstep_coarse, sub2_foutput) == 0) call sub2_snapshot()
+    end if
+
     !!----- Consistency check: this rank must hold exactly the sinks it owns
     if(sub2_debug) then
         if(sub2_info%indend /= sub2_task_load(sub2_ramparam%myid)) then

@@ -925,3 +925,16 @@ subroutine sub2_get_pdens()
     deallocate(buf)
 
 end subroutine sub2_get_pdens
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! RAMSES clock: time t (code unit) and coarse step counter nstep_coarse
+!! -> sub2_ramparam%t, %nstep_coarse (sub2_coarse, for sub2_snapshot)
+subroutine sub2_updatetime()
+    use amr_commons, only: t, nstep_coarse
+    use sub2_commons
+    implicit none
+    sub2_ramparam%t = t
+    sub2_ramparam%nstep_coarse = nstep_coarse
+end subroutine sub2_updatetime
