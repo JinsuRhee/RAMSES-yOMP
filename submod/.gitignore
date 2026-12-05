@@ -1,0 +1,7 @@
+# SUB2: build products and test outputs (sources only in the repository)
+build*/
+submod_*
+test/*/t*_omp*
+test/run/
+test/test1_gravity/ic/
+.DS_Store
