@@ -35,6 +35,6 @@ PY
 # The RAMSES Makefile does not track Fortran module dependencies: objects that use the
 # SUB2 modules keep the old layout of sub2_gridtype after a change of sub2_commons
 # (stale t9_diag.o -> segmentation fault). Rebuild them every time (a few files).
-cd $B && rm -f sub2_*.o sub2_*.mod t9_diag.o amr_step.o adaptive_loop.o output_amr.o sink_particle.o godunov_fine.o star_formation.o force_fine.o condinit.o
+cd $B && rm -f sub2_*.o sub2_*.mod t9_diag.o amr_step.o adaptive_loop.o output_amr.o sink_particle.o godunov_fine.o star_formation.o force_fine.o condinit.o rho_ana.o
 make -j1 2>&1 | grep -E "Error|error:" -A3 | head -40
 ls -la $B/ramses_refmask_omp_qhil3d

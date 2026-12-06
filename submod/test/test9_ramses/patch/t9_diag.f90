@@ -656,4 +656,53 @@ subroutine t9_pden(ilevel)
           & sum(sub2_pcld(:,j))*v, sub2_pden(1,j)*v, sub2_pcld(1,j)*v, pc, pf
   end do
   close(ilun)
+  call t9_rhocheck()
 end subroutine t9_pden
+!! TEST ONLY: RAMSES Poisson source minus gas on the finest level (rank 1 writes
+!! t9_rhochk.txt): t, sum (rho - rho_gas) V over all cells, over r > 200 pc from the
+!! first sink, max |rho - rho_gas|/rho_gas for r > 200 pc, sink mass
+subroutine t9_rhocheck()
+  use amr_commons
+  use hydro_commons
+  use pm_commons, only: nsink, xsink, msink
+  use poisson_commons, only: rho
+#ifndef WITHOUTMPI
+  use mpi_mod
+#endif
+  implicit none
+  integer :: jgrid, igrid, ind, ic, ix, iy, iz, ilun, info
+  real(dp) :: vol, d, r, s1, s2, mx, dxl
+  real(dp), dimension(1:3) :: xc
+  real(dp), dimension(1:3) :: b, ba
+  if(.not. allocated(rho) .or. nsink == 0) return
+  dxl = boxlen*0.5d0**nlevelmax; vol = dxl**3
+  s1 = 0; s2 = 0; mx = 0
+  igrid = headl(myid,nlevelmax)
+  do jgrid=1, numbl(myid,nlevelmax)
+     do ind=1, twotondim
+        ic = ncoarse + (ind-1)*ngridmax + igrid
+        iz = (ind-1)/4; iy = (ind-1-4*iz)/2; ix = ind-1-2*iy-4*iz
+        xc = (xg(igrid,1:3) + (dble((/ix,iy,iz/)) - 0.5d0)*0.5d0**nlevelmax)*boxlen
+        r = sqrt(sum((xc - xsink(1,1:3))**2))
+        d = rho(ic) - uold(ic,1)
+        s1 = s1 + d*vol
+        if(r > 200.0d0/16000.0d0*boxlen) then
+           s2 = s2 + d*vol
+           mx = max(mx, abs(d)/uold(ic,1))
+        end if
+     end do
+     igrid = next(igrid)
+  end do
+  b = (/s1, s2, 0.0d0/)
+#ifndef WITHOUTMPI
+  call MPI_ALLREDUCE(b, ba, 3, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, info)
+  b = ba
+  call MPI_ALLREDUCE(mx, d, 1, MPI_DOUBLE_PRECISION, MPI_MAX, MPI_COMM_WORLD, info)
+  mx = d
+#endif
+  if(myid == 1) then
+     open(newunit=ilun, file='t9_rhochk.txt', status='unknown', position='append', action='write')
+     write(ilun,'(5es16.8)') t, b(1), b(2), mx, msink(1)
+     close(ilun)
+  end if
+end subroutine t9_rhocheck
