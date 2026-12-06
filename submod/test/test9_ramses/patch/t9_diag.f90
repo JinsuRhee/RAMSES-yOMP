@@ -298,6 +298,9 @@ subroutine t9_dump()
      call get_environment_variable('T9_DTDUMP', cenv, ln, st)
      dtd = 0.25d0
      if(st == 0 .and. ln > 0) read(cenv,*) dtd
+     !! restart: continue the numbering (dump n at t = n dtd), do not overwrite
+     idump = nint(t/dtd)
+     tnext = dble(idump)*dtd
   end if
   if(t < tnext*(1.0d0 - 1.0d-12)) return
   tnext = tnext + dtd
@@ -464,6 +467,11 @@ subroutine t9_reg()
      call get_environment_variable('T9_DTLEAF', cenv, ln, st)
      dtl = 0.0d0
      if(st == 0 .and. ln > 0) read(cenv,*) dtl
+     !! restart: continue the numbering of the leaf dumps (n at t = n dtl)
+     if(dtl > 0.0d0) then
+        ileaf = nint(t/dtl)
+        tnextl = dble(ileaf)*dtl
+     end if
   end if
   if(.not. allocated(t9_crate)) then
      allocate(t9_crate(1:ncoarse+twotondim*ngridmax), t9_epre(1:ncoarse+twotondim*ngridmax))

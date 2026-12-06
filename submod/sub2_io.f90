@@ -274,6 +274,11 @@ subroutine sub2_restart_read()
         call sub2_cleanstop()
     end if
 
+    !!----- Hand-over list now (collective): RAMSES calls AGN_feedback at the first coarse
+    !!       step before sub2_coarse, and skips the sinks with a grid only if the list
+    !!       knows them (sub2_has_grid); without it RAMSES fed back once more for them
+    if(sub2_acc_mode /= sub2_acc_none) call sub2_acc_handover()
+
     if(myid == 1) then
         write(*,'(a,a,a,i6,a,i5,a,i5)') ' SUBSUB restart: ', TRIM(filedir), '   ngrid =', ntask, &
             & '   ncpu ', ncpu_old, ' ->', ncpu

@@ -1,0 +1,74 @@
+#!/bin/bash
+#PBS -N t50_sub2
+#PBS -q normal
+#PBS -l select=1:ncpus=32:mpiprocs=4:ompthreads=8
+#PBS -l walltime=48:00:00
+#PBS -j oe
+#############################################################################
+# Self-regulation test t50 (RAMSES + SUB2, test9_ramses build), on a PBS cluster.
+#   Hot gas in hydrostatic equilibrium in a tapered Hernquist bulge (1e10 M_sun,
+#   a = 0.5 kpc, force tapered to 0 between 4 and 6 kpc), 16 kpc periodic box, AMR
+#   levels 6-9 (31 pc), cooling (Z_sun), AGN feedback, BH 1e6 M_sun fixed at the
+#   centre; 0-50 Myr. Same settings as the laptop runs note/study_growth/data_reg/t50_*
+#   (namelists t50_ref.nml, t50_sub2.nml in this folder), plus RAMSES outputs every
+#   5 Myr (restart points) and SUB2 snapshots every 10 coarse steps (sub2_foutput).
+#
+# Before the first job (once, on a login node, in the repository, branch SUB2):
+#   cd submod/test/test9_ramses && ./build.sh        # -> build/ramses_refmask_omp_qhil3d
+#   (gfortran >= 10 and an MPI wrapper mpif90; load the modules first; with another
+#    compiler adapt the F90 line that build.sh takes from RAMSES bin/Makefile)
+#
+# Submit from this folder (PBS runs a copy of the script; the namelists are taken from
+# the submit folder, or from HERE given with -v); the run goes to RUNDIR:
+#   qsub -v MODEL=sub2 run_t50.pbs
+#   qsub -v MODEL=ref  -N t50_ref run_t50.pbs
+#   restart from RAMSES output k (1..10) of the same RUNDIR:
+#   qsub -v MODEL=sub2,NR=k run_t50.pbs
+# Variables (qsub -v): MODEL (ref | sub2), HERE (folder of the namelists), EXE,
+#   RUNDIR (default $PBS_O_WORKDIR/t50_$MODEL),
+#   NR (restart output, default 0), NP (MPI ranks, default from PBS, else 4),
+#   NT (OpenMP threads per rank, default from PBS, else 8).
+#   Torque instead of PBS Pro: replace the select line by
+#   #PBS -l nodes=1:ppn=32   (and set NP, NT with -v).
+#
+# MPI x OpenMP: SUB2 has one grid (one sink); it runs on one rank with that rank's
+# threads, RAMSES is shared by all ranks. Tested on the laptop with 1-4 ranks (unigrid)
+# and 1 rank with AMR; a short check with the chosen NP first is advisable
+# (e.g. qsub -v MODEL=sub2 with walltime 0:30:00, then look at the log).
+#############################################################################
+set -e
+MODEL=${MODEL:-sub2}
+case $MODEL in ref|sub2) ;; *) echo "MODEL must be ref or sub2"; exit 1 ;; esac
+
+#----- modules of the cluster (edit)
+# module purge
+# module load gcc/12 openmpi/4.1
+
+#----- locations
+HERE=${HERE:-${PBS_O_WORKDIR:-$PWD}}
+EXE=${EXE:-$HERE/../../build/ramses_refmask_omp_qhil3d}
+RUNDIR=${RUNDIR:-${PBS_O_WORKDIR:-$PWD}/t50_$MODEL}
+NR=${NR:-0}
+[ -z "$NP" ] && [ -n "$PBS_NODEFILE" ] && NP=$(wc -l < "$PBS_NODEFILE")   # PBS Pro: mpiprocs lines
+[ -z "$NP" ] || [ "$NP" = "0" ] && NP=4
+NT=${NT:-${OMP_NUM_THREADS:-8}}
+if [ ! -x "$EXE" ]; then echo "no executable $EXE (run build.sh first, or set EXE)"; exit 1; fi
+if [ ! -f "$HERE/t50_$MODEL.nml" ]; then echo "t50_$MODEL.nml not found in $HERE (set HERE with -v)"; exit 1; fi
+
+mkdir -p "$RUNDIR"; cd "$RUNDIR"
+sed "s/^nrestart=.*/nrestart=$NR/" "$HERE/t50_$MODEL.nml" > t9.nml
+[ "$NR" = "0" ] && cp "$HERE/ic_sink" .
+
+#----- run time environment
+ulimit -s unlimited 2>/dev/null || ulimit -s 65520     # godfine1 needs a large stack
+export OMP_NUM_THREADS=$NT OMP_STACKSIZE=512M
+export GFORTRAN_ERROR_BACKTRACE=0 GFORTRAN_UNBUFFERED_ALL=y
+# test9 diagnostics (code time units; 1 = 26.1465 Myr): fields every 0.25 Myr,
+# t9_reg.txt every 0.1 Myr, all leaf cells every 5 Myr (qsub -v T9_DTDUMP=... to change)
+export T9_DTDUMP=${T9_DTDUMP:-0.0095615066} T9_DTREG=${T9_DTREG:-0.0038246026} T9_DTLEAF=${T9_DTLEAF:-0.19123013}
+
+echo "t50 $MODEL: $(date)  host $(hostname)  NP=$NP NT=$NT  NR=$NR  exe $EXE  dir $RUNDIR"
+set +e
+mpirun -np $NP $EXE t9.nml < /dev/null > log_$NR 2>&1
+rc=$?
+echo "rc=$rc  $(grep -c 'Fine step' log_$NR) fine steps  $(grep 'Run completed' log_$NR)  $(date)"
