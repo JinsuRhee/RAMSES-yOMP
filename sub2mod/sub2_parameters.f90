@@ -1,0 +1,249 @@
+module sub2_parameters
+    implicit none
+
+    !! Debug output and consistency checks (every rank, every step)
+    logical ::sub2_debug = .false.
+
+    !! Configuration related
+    logical ::sub2_on = .false.                  ! Flag for SUB2
+    integer ::sub2_nn = 4                        ! # of cells in one direction
+    integer ::sub2_ndim = 3                      ! # of dimensions
+
+    !! Initial distribution of the host cell gas over the grid (sub2_set_ic)
+    !!   0 : uniform (host cell values in every cell)
+    !!   1 : centrally concentrated, mass weight w = (1 + r^2/rc^2)^(-alpha)
+    !!       velocity and specific internal energy = host cell values
+    integer ::sub2_ic_type = 0
+    real(kind(1.0D0)) ::sub2_ic_rc = 0.1D0          ! core radius rc in units of the grid box length (type 1)
+    real(kind(1.0D0)) ::sub2_ic_alpha = 2.0D0       ! slope alpha (type 1)
+
+    !! Boundary condition of the sub2 grid (debug switch)
+    !!   'livebc1'  : from the surrounding RAMSES cells; ghost phi from the RAMSES
+    !!                cell that contains it, phi_c - f_c.(x - x_c)
+    !!                ('livebc' is accepted as livebc1)
+    !!   'livebc2'  : as livebc1, ghost phi by triquadratic (3^3) Lagrange
+    !!                interpolation of the finest-level RAMSES cells
+    !!   'livebc3'  : as livebc1, ghost phi by tricubic (4^3) Lagrange interpolation
+    !!                (livebc2/3: coarser RAMSES cells are split into virtual
+    !!                 finest cells in sub2_get_bccells; hydro ghosts as livebc1)
+    !!   'splitbc2' : split boundary (d = 3): ghost phi = E + phi_self, with
+    !!                E = triquadratic interpolation of (RAMSES phi - S_R), fixed per
+    !!                fine step; S_R = RAMSES's own representation of the grid mass
+    !!                (sink cloud CIC + overlapping gas, lattice Green function);
+    !!                phi_self = gas multipole + point-mass sink, at every solve
+    !!   'splitbc3' : as splitbc2 with tricubic interpolation
+    !!   'sinkbc2'  : as splitbc2 with the sink only split off: S_R = sink cloud,
+    !!                phi_self = point-mass sink; the gas of the grid stays in E
+    !!                (RAMSES representation, no gas multipole)
+    !!   'sinkbc3'  : as sinkbc2 with tricubic interpolation
+    !!   'massbc2'  : as splitbc2, the RAMSES cells overlapping the grid removed whole
+    !!                from E (lattice Green function) and their part outside the box
+    !!                put back as a uniform prism of mass rho_c L^3 - M_SUB2(box ^ c)
+    !!                (analytic prism potential at the ghosts)
+    !!   'massbc3'  : as massbc2 with tricubic interpolation  [default; d = 3 only,
+    !!                set sub2_debug_bc explicitly for d < 3]
+    !!   'isolated' : isolated grid
+    !!   'periodic' : periodic grid
+    character(len=16) ::sub2_debug_bc = 'massbc3'
+
+    !! sub2_debug_bc as an integer code (set in sub2_init_readparam, used in the loops)
+    integer, parameter ::sub2_bc_live1    = 0
+    integer, parameter ::sub2_bc_isolated = 1
+    integer, parameter ::sub2_bc_periodic = 2
+    integer, parameter ::sub2_bc_live2    = 3
+    integer, parameter ::sub2_bc_live3    = 4
+    integer, parameter ::sub2_bc_split2   = 5
+    integer, parameter ::sub2_bc_split3   = 6
+    integer, parameter ::sub2_bc_sink2    = 7
+    integer, parameter ::sub2_bc_sink3    = 8
+    integer, parameter ::sub2_bc_mass2    = 9
+    integer, parameter ::sub2_bc_mass3    = 10
+    integer ::sub2_bc_mode = sub2_bc_mass3
+    logical ::sub2_bc_islive = .true.                ! livebc1-3, splitbc2-3, sinkbc2-3, massbc2-3 (RAMSES cells)
+    logical ::sub2_bc_issplit = .true.               ! splitbc2-3, sinkbc2-3, massbc2-3 (E = I[phi_R - S_R])
+    logical ::sub2_bc_splitgas = .true.              ! splitbc2, 3, massbc2, 3: grid gas in S_R and phi_self
+    logical ::sub2_bc_cellmass = .true.              ! massbc2, 3: whole overlapping cells in S_R + prism
+    !! massbc2/3: layers of RAMSES finest cells around the overlapping ones that are
+    !! also removed whole from E and put back as uniform prisms (0: overlapping cells
+    !! only; 1, 2: cells within 1, 2 cell widths of the grid box). Their sub-L mass
+    !! then no longer enters through the interpolation.  [default 2]
+    integer ::sub2_bc_massnb = 2
+    !! Highest order l of the multipole expansion of the grid mass at the ghosts
+    !! (isolated; phi_self of splitbc/massbc): 2 (quadrupole) .. 4  [default 4]
+    integer ::sub2_mp_lmax = 4
+    !! splitbc/massbc: once per fine step, replace the multipole of the grid gas at the
+    !! ghosts by its exact potential (FFT convolution with the cube kernel); during the
+    !! sub-steps only the change of the multipole is added.  [default .true.]
+    logical ::sub2_mp_exact = .true.
+    !! Live modes: during the sub-steps of a fine step, extrapolate the ghost values
+    !! linearly from the previous fine step, X(t^n + tau) = X^n + tau (X^n - X^(n-1))/dt^(n-1):
+    !!   split modes: the external part E of the ghost potential
+    !!   all live modes: the ghost hydro state (rho, lab-frame v, P; rho and P kept
+    !!                   within [1/2, 2] of their value at t^n)   [default .true.]
+    logical ::sub2_bc_tinterp = .true.
+    !! Live lattice modes: hydrostatic atmosphere of the sink in the ghosts. RAMSES feels
+    !! the sink through its cloud (uniform sphere of radius ir_cloud dx_min), so near the
+    !! sink its gas misses the atmosphere of the point mass that SUB2 resolves. Each ghost
+    !! (rho, P) is corrected for the missing potential dPhi = Phi_point - Phi_cloud
+    !! (polytropic gamma, sound speed of the ghost): T = 1 - (gamma-1) dPhi/c^2,
+    !! rho x T^(1/(gamma-1)), P x T^(gamma/(gamma-1)) (rho exp(-dPhi/c^2) for gamma -> 1),
+    !! velocity kept; dPhi at max(r, r_s), r_s = (5-3 gamma)/4 GM/c^2 the Bondi sonic
+    !! radius (inflow, not hydrostatic, inside). The ghost slopes get the gradient of
+    !! the correction.  [default .false.]
+    logical ::sub2_bc_atm = .false.
+
+    !! Poisson solver (sub2_fine_potential.f90)
+    !!   'sor' : red-black successive over-relaxation
+    !!   'cg'  : conjugate gradient
+    !!   'mg'  : geometric multigrid V-cycle (red-black Gauss-Seidel smoother)  [default]
+    character(len=16) ::sub2_poisson_type = 'mg'
+    real(kind(1.0D0)) ::sub2_poisson_tol = 1.0D-5   ! rms residual / rms right-hand side (1e-5: far below the
+                                                     ! boundary and discretisation errors, test 4)
+    integer ::sub2_poisson_maxiter = 2000            ! max SOR sweeps / CG iterations / MG V-cycles
+    !! Poisson solve every sub2_poisson_every sub-steps (and in the last sub-step of a
+    !! fine step); the other sub-steps keep the potential of the last solve (gas
+    !! self-gravity; the host sink is in it as a point mass). kdk also solves once at
+    !! the start of every fine step (new boundary). 1 = every sub-step.
+    integer ::sub2_poisson_every = 1                 ! >= 1
+    integer, parameter ::sub2_pois_sor = 0
+    integer, parameter ::sub2_pois_cg  = 1
+    integer, parameter ::sub2_pois_mg  = 2
+    integer ::sub2_pois_mode = sub2_pois_mg          ! set from sub2_poisson_type in sub2_init_readparam
+
+    !! Time integration of the sub-steps (sub2_fine_compute)
+    !!   'euler' : forward Euler (first order):  boundary, Poisson, kick(dt), hydro(dt)
+    !!   'kdk'   : kick-drift-kick (second order): kick(dt/2), boundary, hydro(dt), Poisson, kick(dt/2)  [default]
+    character(len=16) ::sub2_time_integ = 'kdk'
+    integer, parameter ::sub2_integ_euler = 0
+    integer, parameter ::sub2_integ_kdk   = 1
+    integer ::sub2_integ_mode = sub2_integ_kdk       ! set from sub2_time_integ in sub2_init_readparam
+
+    !! Hydrodynamics (sub2_godunov.f90): unsplit MUSCL-Hancock
+    !!   sub2_riemann    : 'hllc' [default] | 'hll' | 'llf'  (Riemann solver at the faces)
+    !!   sub2_slope_type : 0 first order | 1 minmod [default] | 2 monotonized central
+    character(len=16) ::sub2_riemann = 'hllc'
+    integer, parameter ::sub2_riem_llf  = 0
+    integer, parameter ::sub2_riem_hll  = 1
+    integer, parameter ::sub2_riem_hllc = 2
+    integer ::sub2_riem_mode = sub2_riem_hllc       ! set from sub2_riemann in sub2_init_readparam
+    integer ::sub2_slope_type = 1
+
+    !! CFL factor of the sub-steps (sub2_courant), independent of RAMSES courant_factor
+    real(kind(1.0D0)) ::sub2_courant_factor = 0.5D0  ! 0 < sub2_courant_factor <= 1
+
+    !! Run log of sub2_fine (rank 1): every sub2_log_fine fine steps, the summary of
+    !! those steps (sub-cycles, Poisson iterations, time per routine); 0 = off.
+    !! sub2_coarse always writes the summary of the fine steps of the last coarse step.
+    integer ::sub2_log_fine = 0                      ! >= 0
+
+    !! Snapshots of the grids (sub2_snapshot), independent of the RAMSES outputs: every
+    !! sub2_foutput coarse steps (RAMSES nstep_coarse, at the start of the coarse step,
+    !! after sub2_coarse has created / removed the grids) each rank writes
+    !! sub2_snap/snap_<nstep_coarse>.out<rank>; 0 = off
+    integer ::sub2_foutput = 0                       ! >= 0
+
+    !! Sub-cycle guard: a grid that needs more than sub2_nsub_max sub-steps in one
+    !! fine step stops the run (dt collapse)
+    integer ::sub2_nsub_max = 100000                 ! >= 1
+
+    !! Time step limit for RAMSES: the next fine step is at most the one that the grids
+    !! cover in sub2_nsub_cap sub-steps, with the gas heated by the predicted AGN
+    !! feedback (sub2_dtcap_update; applied after newdt_fine at nlevelmax). Without it
+    !! the fine step in which the feedback starts keeps the length RAMSES chose for the
+    !! cold gas (O(10^4) sub-steps). 0 = off.
+    integer ::sub2_nsub_cap = 0                      ! >= 0
+
+    !! Pressure fix (sub2_godunov, as RAMSES pressure_fix): the internal energy is also
+    !! advanced non-conservatively (advection + P div v); in cells where the
+    !! conservative one, E - rho v^2/2, is below sub2_pfix_eta * E it is replaced by
+    !! that value (E is changed). 0 = off. Typical value 1e-3.
+    real(kind(1.0D0)) ::sub2_pfix_eta = 0.0D0        ! 0 <= sub2_pfix_eta < 1
+
+    !! Softening of the host sink (point mass at the grid centre, sub2_poisson):
+    !! length h in SUB2 cells; cubic spline kernel (Monaghan 1992), exactly -G M/r for
+    !! r >= h and -2.8 G M/h at r = 0. 0 = unsoftened point mass (r floored at dx/2).
+    !! Test 7: gas within a few cells of an unsoftened sink is not held in equilibrium.
+    real(kind(1.0D0)) ::sub2_sink_soft = 0.0D0       ! 0 <= sub2_sink_soft < sub2_nn/2
+
+    !! Energy-conserving gravity source (kdk only; sub2_grav_ecorr): the kicks change the
+    !! momentum as before, but the energy receives the work of the face mass fluxes of
+    !! the hydro step in the time-centred potential, -sum_faces F_rho (phi_j - phi_i)/2,
+    !! instead of the kinetic energy change of the kicks, so that K + U + W is conserved
+    !! up to the Poisson tolerance and the boundary fluxes (test 6).
+    logical ::sub2_grav_econs = .false.
+
+    !! Self-gravity and sink gravity of the grid gas (Poisson solves and kicks).
+    !! .false.: hydro only (e.g. a turbulent box without gravity).
+    logical ::sub2_gravity = .true.
+
+    !! Accretion onto the host sink (sub2_accrete, every sub-step; d = 3, gravity on)
+    !!   'none'  : no accretion  [default]
+    !!   'bondi' : Bondi-Hoyle rate of RAMSES grow_bondi with the gas of the SUB2 cells,
+    !!             Mdot = alpha 4 pi rho (G M)^2/(c^2 + v^2)^(3/2), where rho is the
+    !!             kernel-weighted density and v (relative to the sink) and c^2 the
+    !!             kernel- and mass-weighted velocity and sound speed^2 of the cells
+    !!             within sub2_acc_rcells of the sink; kernel exp(-r^2/r_k^2) with
+    !!             r_k = G M/(c^2 + v^2) (of the previous sub-step) limited to
+    !!             [dx/4, sub2_acc_rcells dx/2], as RAMSES with ir_cloud. Mdot dt is
+    !!             removed from these cells with the kernel weight (velocity and specific
+    !!             energy kept, at most a quarter of a cell's mass per sub-step) and
+    !!             summed in acc_m and handed to the RAMSES sink (sub2_fine_active).
+    !!   'auto'  : regime by q = r_B/dx (sub2_accrete_auto): q < 1.5 sub-grid Bondi rate
+    !!             with the ambient state of the shell 2-4 dx (corrected to infinity),
+    !!             taken from the cells within dx; q >= 1.5 flow-limited sink inside
+    !!             r_acc = min(max(r_B/2, 2 dx), sub2_acc_rcells dx): infalling, bound gas
+    !!             with low angular momentum, a fraction min(1/4, dt/t_ff) per sub-step.
+    !!             Needs sub2_nn >= 8.
+    character(len=16) ::sub2_accretion = 'none'
+    real(kind(1.0D0)) ::sub2_acc_rcells = 4.0D0     ! radius of the accretion region (SUB2 cells), 1 .. sub2_nn/2
+                                                     ! (auto: largest r_acc, e.g. sub2_nn/4)
+    real(kind(1.0D0)) ::sub2_acc_alpha  = 1.0D0     ! constant boost factor alpha (> 0)
+
+    !! Active mode, transport exchange with RAMSES (sub2_sync_collect, sub2_sink.f90
+    !! sub2_sync_flag/sub2_sync_cells; live modes, d = 3): every fine step the transport
+    !! of RAMSES into the part of its cells covered by a grid (change across
+    !! godunov_fine x covered fraction) is replaced by the transport of SUB2 through
+    !! the grid boundary (bflux); the difference is added to the covered cells and
+    !! taken from the RAMSES cells around them, so mass, momentum and energy are
+    !! conserved and the grid mass in RAMSES follows SUB2. .false.: passive mode.
+    logical ::sub2_active = .false.
+
+    !! Active mode, restriction (sub2_sink.f90 sub2_restrict, every fine step after the
+    !! second gravity half kick): the covered part f_b of every RAMSES cell b takes the
+    !! mean velocity and specific total energy of the grid gas in it (the mass of the
+    !! cell is kept; it already follows SUB2 through the transport exchange), as
+    !! upload_fine does for a refined cell. It replaces the energy and momentum RAMSES
+    !! computes with its own gravity there by those of SUB2 (accretion, deep potential,
+    !! feedback); the change is not conservative and is summed in sub2_rsdu.
+    !! Used only with sub2_active.
+    logical ::sub2_restrict = .true.
+
+    !! AGN feedback of the host sink inside the grid (sub2_feedback, every sub-step after
+    !! the accretion; on when RAMSES sink_AGN = .true. and sub2_accretion /= 'none').
+    !! The energy is computed by SUB2 from the mass it accretes, with the model and the
+    !! parameters of RAMSES AGN_feedback (eAGN_T, eAGN_K, X_floor, TAGN, T2maxAGN, f_ekAGN,
+    !! mloadAGN, jetfrac, spin_bh, mad_jet); RAMSES skips these sinks in AGN_feedback.
+    !!   thermal (Mdot/Mdot_Edd >= X_floor): energy per mass in the sphere r <= r_fb
+    !!   jet (< X_floor): bipolar jet along the spin (or gas angular momentum) in the
+    !!     cylinder |z| <= r_fb, R <= r_fb, Gaussian in R, mass loaded from r <= 2 dx
+    !! r_fb = sub2_fb_rcells dx; 0: max(sub2_nn/8, sub2_acc_rcells + 2). At most sub2_nn/(2 sqrt 2) (the cylinder
+    !! stays inside the box).
+    real(kind(1.0D0)) ::sub2_fb_rcells = 0.0D0
+
+    !! Root of the restart outputs: files are read from
+    !!   <sub2_restart_dir>output_XXXXX/[group_YYYYY/]   (RAMSES layout)
+    !! '' = working directory, as RAMSES. Must end with '/' when not empty.
+    character(len=80) ::sub2_restart_dir = ''
+
+    !! Real kind
+    integer, parameter::sub2_dp = kind(1.0D0)  ! Double precision
+
+    namelist/sub2_params/sub2_on,sub2_debug,sub2_nn,sub2_ndim, &
+        & sub2_ic_type,sub2_ic_rc,sub2_ic_alpha, &
+        & sub2_debug_bc, sub2_bc_massnb, sub2_mp_lmax, sub2_mp_exact, sub2_bc_tinterp, sub2_bc_atm, sub2_restart_dir, &
+        & sub2_poisson_type, sub2_poisson_tol, sub2_poisson_maxiter, sub2_poisson_every, sub2_time_integ, &
+        & sub2_riemann, sub2_slope_type, &
+        & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
+        & sub2_gravity, sub2_accretion, sub2_acc_rcells, sub2_acc_alpha, sub2_active, sub2_restrict, sub2_fb_rcells
+
+end module sub2_parameters

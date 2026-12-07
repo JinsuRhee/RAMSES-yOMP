@@ -658,6 +658,7 @@ subroutine starform2(ind_grid,ngrid,ilevel,ntot,mstar_tot_tmp,mstar_lost_tmp,see
   use poisson_commons
   use cooling_module, ONLY: twopi
   use random
+  use sub2_commons, only: sub2_on                ! SUB2
   integer::ilevel
   ! local constants
   real(dp)::d0,mgas,mcell
@@ -682,6 +683,7 @@ subroutine starform2(ind_grid,ngrid,ilevel,ntot,mstar_tot_tmp,mstar_lost_tmp,see
   integer ,dimension(1:nvector)::ind_grid,ind_cell,ind_cell2,nstar
   integer ,dimension(1:nvector,0:twondim)::ind_nbor
   logical ,dimension(1:nvector)::ok
+  logical,external::sub2_covered                 ! SUB2
 #ifdef SOLVERmhd
   real(dp)::A,B,C,emag,beta,fbeta
 #endif
@@ -710,6 +712,12 @@ subroutine starform2(ind_grid,ngrid,ilevel,ntot,mstar_tot_tmp,mstar_lost_tmp,see
      do i=1,ngrid
         ok(i) = (son(ind_cell(i))==0)
      end do
+     ! SUB2: no star formation in a cell a sink grid covers (the grid holds that gas)
+     if(sub2_on)then
+        do i=1,ngrid
+           if(ok(i))ok(i)=.not.sub2_covered((xg(ind_grid(i),1:3)+xc(ind,1:3)-skip_loc(1:3))*scale,dx_loc)
+        end do
+     end if
 
 
      if(sf_model/=0)then

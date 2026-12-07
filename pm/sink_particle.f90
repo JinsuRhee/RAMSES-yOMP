@@ -94,6 +94,7 @@ subroutine make_sink(ilevel)
   use poisson_commons
   use cooling_module, ONLY: rhoc, mH, twopi
   use mpi_mod
+  use sub2_commons, only: sub2_on                ! SUB2
 #ifdef _OPENMP
   use omp_lib
 #endif
@@ -114,6 +115,7 @@ subroutine make_sink(ilevel)
   integer ::ntot,ntot_all,info,ntot_tmp,izero_myid,ninc,ntot_myid,ninc_omp
   integer:: ivar
   logical ::ok_free
+  logical,external::sub2_covered                 ! SUB2
   real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,scale_m
   real(dp)::d,x,y,z,u,v,w,e,temp
   real(dp)::d_jeans,d_thres,dd_sink,ds_sink,ds2_sink
@@ -397,6 +399,8 @@ subroutine make_sink(ilevel)
                  dr_sink=dzz*dzz+dr_sink
                  if(dr_sink .le. rmax_sink2)ok(i)=.false.
               enddo
+              ! SUB2: no new sink in a cell a sink grid covers
+              if(ok(i) .and. sub2_on)ok(i)=.not.sub2_covered((/x,y,z/),dx_loc)
            endif
 
         end do
@@ -1322,8 +1326,6 @@ subroutine merge_sink(ilevel)
   end do
   ! End loop over sinks
   nsink=new_sink
-
-
 !$omp parallel
 !$omp do
   do isink=1,new_sink
@@ -1531,6 +1533,7 @@ subroutine merge_sink(ilevel)
   if (MC_tracer) then
      deallocate(psink_inv)
   end if
+
 
 111 format('   Entering merge_sink for level ',I2)
 
@@ -2319,6 +2322,7 @@ subroutine average_density(ind_grid,ind_part,ind_grid_part,ng,np,ilevel)
   use hydro_commons
   use cooling_module, ONLY: rhoc, mH
   implicit none
+  logical::okref   ! SUB2
   integer::ng,np,ilevel
   integer,dimension(1:nvector)::ind_grid
   integer,dimension(1:nvector)::ind_grid_part,ind_part
@@ -2595,7 +2599,11 @@ subroutine average_density(ind_grid,ind_part,ind_grid_part,ng,np,ilevel)
   do ind=1,twotondim
      do j=1,np
         ! prevent accretion when the cloud is outside zoom-in region
-        if(ivar_refine <= 0 .or. uold(indp(j,ind),ivar_refine)/uold(indp(j,ind),1) > var_cut_refine)then
+        ! SUB2: bug fix, Fortran may evaluate both operands of .or., so
+        ! uold(:,ivar_refine) must not be read for ivar_refine <= 0 (default -1)
+        okref=ivar_refine<=0
+        if(.not.okref)okref=uold(indp(j,ind),ivar_refine)/uold(indp(j,ind),1) > var_cut_refine
+        if(okref)then
            dgas(j)=dgas(j)+uold(indp(j,ind),1)*vol(j,ind)
         end if
         d=max(uold(indp(j,ind),1), smallr)
@@ -2693,6 +2701,8 @@ subroutine grow_bondi(ilevel)
   real(dp),dimension(1:3)::velocity
   real(dp)::fourpi,prefact
   real(dp)::r_bondi,r_acc
+  logical,external::sub2_has_grid       ! SUB2, sub2mod/sub2_sink.f90
+  real(dp),external::sub2_grid_mdot     ! SUB2
 
   ! OMP
   integer,dimension(1:IRandNumSize),save :: ompseed
@@ -2822,6 +2832,9 @@ subroutine grow_bondi(ilevel)
      endif
      ! Force accretion at Eddington (MT)
      if(dMBHoverdt(isink)/dMEdoverdt(isink) .lt. X_floor)dMBHoverdt(isink)=f_bondi*dMBHoverdt(isink)
+     ! SUB2: a sink with a grid accretes in SUB2 (sub2_sink_update); its rate
+     ! is that of its last fine step (for the AGN mode, the spin and the outputs)
+     if(sub2_has_grid(isink))dMBHoverdt(isink)=sub2_grid_mdot(isink)
      c_avgptr(isink)=dsqrt(c2mean)
      d_avgptr(isink)=density
 
@@ -2993,6 +3006,7 @@ subroutine grow_bondi(ilevel)
 !$omp end parallel
 
   ! YDspin
+  call sub2_spin_mass(dMsmbh_all)   ! SUB2: mass gained through the grids
   if(spin_bh)call growspin
   ! YDspin
 
@@ -3044,6 +3058,8 @@ subroutine accrete_bondi(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,seed,isink
   integer ,dimension(1:nvector)::igrid,icell,indp,kg
   real(dp),dimension(1:3)::skip_loc
   real(dp)::floorB,d_ini,dmsink
+  logical::sub2grid   ! SUB2: this sink has a grid that accretes
+  logical,external::sub2_has_grid
   real(dp)::dx_min
   integer ::counter
   real(dp)::dmom,ekk,dvdrag,vnorm_rel,factor,mach,alpha,cgas,fudge,factG,mach_factor,max_factor
@@ -3227,6 +3243,10 @@ subroutine accrete_bondi(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,seed,isink
      end if
   end do
 
+  ! SUB2: a sink with a grid does not accrete here (accrete_sub2 takes the
+  ! mass removed by the grid from the cells it was in); the drag below is kept
+  sub2grid=sub2_has_grid(isink)
+
   ! Init temporal arrays
   dMBH_coarse_add=0d0; dMEd_coarse_add=0d0; dMsmbh_add=0d0; msink_add=0d0; vsink_add=0d0
   DF_factor_add=0d0;
@@ -3288,7 +3308,9 @@ subroutine accrete_bondi(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,seed,isink
         floorB=max(0.75*d_ini,1d-10)
 
         ! Allow for zero accretion (HP)
-        if (no_accretion .or. total_volume(isink) == 0d0) then
+        if (sub2grid) then
+           acc_mass=0d0   ! SUB2
+        else if (no_accretion .or. total_volume(isink) == 0d0) then
            acc_mass = 0d0
         else if (maximum_accretion) then
            ! Accrete up to 99 % of the cell mass, kernel weighted
@@ -3308,8 +3330,10 @@ subroutine accrete_bondi(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,seed,isink
         ! Add the accreted mass to the total accreted mass over
         ! a coarse time step
         !! OMP note: store temporary value for adding to common array later.
+        if(.not.sub2grid)then   ! SUB2: added by accrete_sub2
         dMBH_coarse_add=dMBH_coarse_add + &
              & dMBHoverdt(isink)*weight/total_volume(isink)*dtnew(ilevel)
+        end if
         dMEd_coarse_add=dMEd_coarse_add + &
              & dMEdoverdt(isink)*weight/total_volume(isink)*dtnew(ilevel)
         dMsmbh_add     =dMsmbh_add      + dmsink
@@ -5111,6 +5135,7 @@ subroutine AGN_feedback
   use poisson_commons, ONLY: cic_levelmax
   use cooling_module, only: twopi
   use sink_particle_tracer, only : prepare_MC_tracer_to_jet
+  use sub2_commons, only: sub2_fb_on   ! SUB2
   ! AGNRT
 #ifdef RT
   use rt_parameters,only: rt_AGN, nGroups
@@ -5128,6 +5153,8 @@ subroutine AGN_feedback
   ! local constants
   integer::nAGN,iAGN,ilevel,ivar,info
   logical ,dimension(:),allocatable::ok_blast_agn
+  logical ,dimension(:),allocatable::sub2_skip       ! SUB2: sink with a grid
+  logical,external::sub2_has_grid
   integer ,dimension(:),allocatable::ind_blast,iAGN_myid
   real(dp),dimension(:),allocatable::mAGN,dAGNcell,vol_gas,mass_gas,vol_blast,mass_blast,psy_norm
   real(dp),dimension(:),allocatable::dMBH_AGN,dMEd_AGN,dMsmbh_AGN,EsaveAGN,Msmbh,spinmagAGN,eps_AGN,X_radio
@@ -5409,6 +5436,17 @@ subroutine AGN_feedback
      eps_AGN   (iAGN)=eps_sink(isort)
   enddo
 
+  ! SUB2: the feedback of a sink with a grid is done inside the grid
+  ! (sub2_feedback) and added to the RAMSES cells by feedback_sub2; no blast here
+  allocate(sub2_skip(1:nAGN))
+  sub2_skip=.false.
+  if(sub2_fb_on)then
+     do iAGN=1,nAGN
+        sub2_skip(iAGN)=sub2_has_grid(iAGN_myid(iAGN))
+        if(sub2_skip(iAGN))EsaveAGN(iAGN)=0d0
+     end do
+  end if
+
   ! Allocate arrays that are outputs of average_AGN (initialised in average_AGN)
   allocate(vol_gas(1:nAGN),mass_gas(1:nAGN),psy_norm(1:nAGN),vol_blast(1:nAGN),mass_blast(1:nAGN))
   allocate(ind_blast(1:nAGN),ok_blast_agn(1:nAGN))
@@ -5428,6 +5466,7 @@ subroutine AGN_feedback
         if(Mfrac.ge.jetfrac)ok_blast_agn(iAGN)=.true.
      endif
   enddo
+  where(sub2_skip)ok_blast_agn=.false.     ! SUB2
 
   ! Compute some averaged quantities before doing the AGN energy input
   call average_AGN(xAGN,dMBH_AGN,dMEd_AGN,mAGN,dAGNcell,passiveAGN,jAGN,vol_gas,mass_gas,psy_norm,vol_blast &
@@ -5451,6 +5490,7 @@ subroutine AGN_feedback
         endif
      endif
   end do
+  where(sub2_skip)ok_blast_agn=.false.     ! SUB2
 
 
   ! Modify hydro quantities to account for a Sedov blast wave
@@ -5467,7 +5507,7 @@ subroutine AGN_feedback
   ! Reset total accreted mass if AGN input has been done
 !$omp parallel do private(isort)
   do iAGN=1,nAGN
-     if(ok_blast_agn(iAGN))then
+     if(ok_blast_agn(iAGN) .or. sub2_skip(iAGN))then
         isort=iAGN_myid(iAGN)
         dMsmbh(isort)=0d0
      endif
@@ -5508,6 +5548,7 @@ subroutine AGN_feedback
   deallocate(xAGN,vAGN,mAGN,jAGN)
   deallocate(passiveAGN)
   deallocate(iAGN_myid,ok_blast_agn,dMBH_AGN,dMEd_AGN,dMsmbh_AGN,Msmbh,EsaveAGN)
+  deallocate(sub2_skip)
   deallocate(spinmagAGN,eps_AGN)
 
   ! Update hydro quantities for split cells

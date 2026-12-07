@@ -629,6 +629,7 @@ subroutine godfine1(ind_grid,ncache,ilevel)
   use amr_commons
   use hydro_commons
   use poisson_commons
+  use sub2_commons, only: sub2_nrgrid, sub2_rgrid, sub2_nrslot, sub2_rcell, sub2_rflux   ! SUB2
   implicit none
   integer::ilevel,ncache
   integer,dimension(1:nvector)::ind_grid
@@ -668,6 +669,8 @@ subroutine godfine1(ind_grid,ncache,ilevel)
 
   integer::ich,ilow,ihigh
   real(dp)::mdustC,mdustSil
+  integer::isl,ilo,ihi,imid,icell2                                                       ! SUB2
+  logical::lsub2                                                                         ! SUB2
 
   oneontwotondim = 1.d0/dble(twotondim)
 
@@ -920,6 +923,47 @@ subroutine godfine1(ind_grid,ncache,ilevel)
      end do
      end do
   end do
+
+  !---------------------------------------------------------------------
+  ! SUB2: face fluxes (x volume) of the cells of the transport
+  ! exchange with the SUB2 grids (sub2_sync_flag: owned cells at nlevelmax, grids
+  ! sorted in sub2_rgrid); face 2 idim - 1: lower, 2 idim: upper, both in +idim
+  !---------------------------------------------------------------------
+  if(sub2_nrgrid>0 .and. ilevel==nlevelmax)then
+     do i=1,ncache
+        ilo=1; ihi=sub2_nrgrid; lsub2=.false.
+        do while(ilo<=ihi)
+           imid=(ilo+ihi)/2
+           if(sub2_rgrid(imid)==ind_grid(i))then
+              lsub2=.true.; exit
+           else if(sub2_rgrid(imid)<ind_grid(i))then
+              ilo=imid+1
+           else
+              ihi=imid-1
+           end if
+        end do
+        if(.not.lsub2)cycle
+        do k2=k2min,k2max
+        do j2=j2min,j2max
+        do i2=i2min,i2max
+           icell2=ncoarse+(1+i2+2*j2+4*k2-1)*ngridmax+ind_grid(i)
+           do isl=1,sub2_nrslot
+              if(sub2_rcell(isl)/=icell2)cycle
+              i3=1+i2; j3=1+j2; k3=1+k2
+              do idim=1,ndim
+                 i0=0; j0=0; k0=0
+                 if(idim==1)i0=1
+                 if(idim==2)j0=1
+                 if(idim==3)k0=1
+                 sub2_rflux(1:nvar,2*idim-1,isl)=flux(i,i3   ,j3   ,k3   ,1:nvar,idim)*dx**ndim
+                 sub2_rflux(1:nvar,2*idim  ,isl)=flux(i,i3+i0,j3+j0,k3+k0,1:nvar,idim)*dx**ndim
+              end do
+           end do
+        end do
+        end do
+        end do
+     end do
+  end if
 
   !! OMP note: minimized the overhead from atomic statements
   !--------------------------------------

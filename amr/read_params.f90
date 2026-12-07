@@ -1,6 +1,5 @@
 subroutine read_params
   use amr_commons
-  use subsub_commons
   use pm_parameters
   use poisson_parameters
   use hydro_parameters
@@ -374,8 +373,6 @@ subroutine read_params
 #endif
   if (movie)call set_movie_vars
 
-  call read_subsub_params(nml_ok)
-  
   close(1)
 
   ! Send the token

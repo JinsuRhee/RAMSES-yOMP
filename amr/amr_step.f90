@@ -3,7 +3,7 @@ recursive subroutine amr_step(ilevel,icount)
   use pm_commons
   use hydro_commons
   use poisson_commons
-  use subsub_commons
+  use sub2_commons, only: sub2_on, sub2_dtcap                  ! SUB2
 #ifdef RT
   use rt_hydro_commons
   use SED_module
@@ -214,10 +214,10 @@ recursive subroutine amr_step(ilevel,icount)
         call create_sink
      end if
 
-     if(subsub_on) then
-                               !call timer('subsub - update','start')
-        call subsub_coarse()
-     endif
+     !-----------------------------------------------------
+     ! SUB2: create / remove the sink grids, after create_sink
+     !-----------------------------------------------------
+     if(sub2_on) call sub2_coarse()
   endif
 
   !--------------------
@@ -246,6 +246,9 @@ recursive subroutine amr_step(ilevel,icount)
   !---------------
   ! Gravity update
   !---------------
+  ! SUB2: sources of RAMSES in the covered cells since the restriction
+  ! (star_formation, AGN_feedback, create_sink, ...), before the gravity kick (sub2_src)
+  if(sub2_on .and. ilevel == nlevelmax) call sub2_src(merge(0,1,poisson.and.hydro))
   if(poisson)then
                                call timer('poisson - synchro hydro','start')
 
@@ -278,6 +281,7 @@ recursive subroutine amr_step(ilevel,icount)
                                call timer('star - feedback','start')
 
      if(hydro.and.star.and. mechanical_feedback) then
+        if(sub2_on .and. ilevel == nlevelmax) call sub2_src(1)   ! SUB2
         if(checkhydro)call check_uold_unew(ilevel,10)
         call mechanical_feedback_fine(ilevel,icount)
         if(checkhydro)call check_uold_unew(ilevel,11)
@@ -295,6 +299,7 @@ recursive subroutine amr_step(ilevel,icount)
 #else
         end do
 #endif
+        if(sub2_on .and. ilevel == nlevelmax) call sub2_src(0)   ! SUB2
 
      endif
 
@@ -313,6 +318,8 @@ recursive subroutine amr_step(ilevel,icount)
 
         ! Add gravity source term with half time step and new force
         call synchro_hydro_fine(ilevel,+0.5*dtnew(ilevel))
+        ! SUB2: sources in the covered cells from here to sub2_fine (sub2_src)
+        if(sub2_on .and. ilevel == nlevelmax) call sub2_src(1)
 
 
         ! Density threshold and/or Bondi accretion onto sink particle
@@ -363,6 +370,8 @@ recursive subroutine amr_step(ilevel,icount)
   !----------------------
                                call timer('courant','start')
   call newdt_fine(ilevel)
+  ! SUB2: time step limit from the grids (sub2_nsub_cap, sub2_dtcap_update)
+  if(sub2_on .and. ilevel == nlevelmax) dtnew(ilevel)=MIN(dtnew(ilevel),sub2_dtcap)
   if(ilevel>levelmin)then
      dtnew(ilevel)=MIN(dtnew(ilevel-1)/real(nsubcycle(ilevel-1)),dtnew(ilevel))
      if(dtnew(ilevel)<dtstop)then
@@ -416,16 +425,19 @@ recursive subroutine amr_step(ilevel,icount)
   if(hydro.and.star.and.stellar_winds) call stellar_winds_fine(ilevel)
   if(checkhydro)call check_uold_unew(ilevel,21)
 
+
   !---------------
-  ! SUBSUB object update
-  !  ) should be before move_fine
-  !  ) before hydro update (BC as forward Eulerian?)
+  ! SUB2: advance every sink grid by the step of the finest level,
+  ! before godunov_fine (uold of this level is still at the start of the step;
+  ! cells of coarser levels are at the start of their own, longer step).
+  ! Collective: every rank calls it (all ranks run every level).
   !---------------
-  if(subsub_on) then
-                               call timer('subsub - update','start')
-    
-    call subsub_fine(ilevel)
-  endif
+  if(sub2_on .and. ilevel == nlevelmax) then
+                               call timer('sub2 - fine','start')
+     call sub2_src(3)                 ! SUB2: sources in the covered cells, to the grids
+     call sub2_fine(dtnew(ilevel))
+     call sub2_sync_flag              ! SUB2: cells whose face fluxes godfine1 keeps (sub2_active)
+  end if
 
 
   !-----------
@@ -476,6 +488,13 @@ recursive subroutine amr_step(ilevel,icount)
      ! Set uold equal to unew
                                call timer('hydro - set uold','start')
      call set_uold(ilevel)
+     ! SUB2: transport exchange with the grids (sub2_active)
+     ! then the mass the grids accreted in this step is taken from the cells (after
+     ! the exchange, which has brought in what flowed into the grids in this step)
+     if(sub2_on .and. ilevel == nlevelmax) then
+        call sub2_sync_cells
+        call sub2_sink_update         ! SUB2: accretion of the sinks with a grid
+     end if
 
      ! Add gravity source term with half time step and old force
      ! in order to complete the time step
@@ -521,8 +540,12 @@ recursive subroutine amr_step(ilevel,icount)
   if(checkhydro)call check_uold_unew(ilevel,41)
 #endif
 
-
-
+  ! SUB2: covered cells take the grid mean velocity and energy (sub2_restrict),
+  ! after the cooling of RAMSES (the grids cool themselves, sub2_cool)
+  if(hydro .and. sub2_on .and. ilevel == nlevelmax) call sub2_restrict
+  ! SUB2: mark the covered cells; the sources RAMSES adds to them from here
+  ! on go to the grids (sub2_src, the marks over all ranks: load balance)
+  if(hydro .and. sub2_on .and. ilevel == nlevelmax) call sub2_src(2)
 
   !---------------
   ! Move particles
@@ -541,7 +564,6 @@ recursive subroutine amr_step(ilevel,icount)
                                 call timer('tracer','start')
      call MC_tracer_to_jet(ilevel)
   end if
-
 
 
   !----------------------------------

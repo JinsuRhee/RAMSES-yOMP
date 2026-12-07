@@ -117,7 +117,8 @@ PATCH := $(subst $(SPACE),:,$(PATCH))
 #FFLAGS = -cpp $(DEFINES) -DWITHOUTMPI
 
 # --- MPI, gfortran syntax ------------------------------
-F90 = mpif90 -frecord-marker=4 -O3 -ffree-line-length-none -g -fbacktrace $(OMPFLAG)
+# (-fallow-argument-mismatch: gfortran >= 10, RAMSES MPI calls pass buffers of different types/ranks)
+F90 = mpif90 -frecord-marker=4 -O3 -ffree-line-length-none -fallow-argument-mismatch -g -fbacktrace $(OMPFLAG)
 FFLAGS = -x f95-cpp-input $(DEFINES)
 
 # --- MPI, gfortran DEBUG syntax ------------------------------
@@ -176,13 +177,20 @@ LIBS_GRACKLE = -L$(HOME)/local/lib -lgrackle -lhdf5 -lz -lgfortran -ldl
 LIBS_OBJ     = -I$(HOME)/local/include -DCONFIG_BFLOAT_8 -DH5_USE_16_API -fPIC
 endif
 LIBS = $(LIBMPI) $(LIBS_GRACKLE)
+# macOS: libm and the frameworks MPI needs are in the SDK
+ifeq ($(shell uname -s),Darwin)
+MACOS_SDK := $(shell xcrun --show-sdk-path 2>/dev/null)
+ifneq ($(MACOS_SDK),)
+LIBS += -L$(MACOS_SDK)/usr/lib -F$(MACOS_SDK)/System/Library/Frameworks
+endif
+endif
 #############################################################################
 # Sources directories are searched in this exact order
 VPATH := $(PATCH)
 ifeq ($(RT),1)
 VPATH := $(VPATH):../rt
 endif
-VPATH := $(VPATH):../$(SOLVER):../aton:../hydro:../pm:../poisson:../amr:../io:../amr/geometry:../subsub
+VPATH := $(VPATH):../$(SOLVER):../aton:../hydro:../pm:../poisson:../amr:../io:../amr/geometry:../sub2mod
 #############################################################################
 # All objects
 MODOBJ = mpi_mod.o amr_parameters.o amr_commons.o random.o pm_parameters.o pm_commons.o poisson_parameters.o dump_utils.o
@@ -195,7 +203,9 @@ ifeq ($(RT),1)
 MODOBJ += rt_parameters.o rt_hydro_commons.o coolrates_module.o \
          rt_spectra.o rt_cooling_module.o rt_flux_module.o
 endif
-MODOBJ += subsub_parameters.o subsub_commons.o
+# SUB2 (sub-grid hydro + gravity around sinks, ../sub2mod)
+include ../sub2mod/sub2.mk
+MODOBJ += $(SUB2_MODOBJ)
 ifeq ($(DICE),1)
 AMROBJ = dice_commons.o
 else
@@ -221,8 +231,8 @@ POISSONOBJ = init_poisson.o phi_fine_cg.o interpol_phi.o force_fine.o multigrid_
 HYDROOBJ = init_hydro.o init_flow_fine.o write_screen.o output_hydro.o courant_fine.o godunov_fine.o \
            uplmde.o umuscl.o interpol_hydro.o godunov_utils.o condinit.o hydro_flag.o hydro_boundary.o \
            boundana.o read_hydro_params.o synchro_hydro_fine.o
-# SUBSUB objects
-SUBSUBOBJ = read_subsub_params.o init_subsub.o subsub_utils.o subsub_io.o subsub_poisson.o
+# SUB2 objects
+SUB2OBJ = $(SUB2_COREOBJ) $(SUB2_RAMSESOBJ)
 # RT objects
 ifeq ($(RT),1)
 RTOBJ = rt_init_hydro.o rt_init_xion.o rt_init.o rt_init_flow_fine.o rt_output_hydro.o rt_godunov_fine.o \
@@ -231,10 +241,10 @@ RTOBJ = rt_init_hydro.o rt_init_xion.o rt_init.o rt_init_flow_fine.o rt_output_h
 endif
 
 # Patch objects
-$(foreach PP, $(subst :, ,$(PATCH)), $(wildcard $(shell [ -z $(PP) ] || -sinclude $(PP)/Makefile)))
+-include $(addsuffix /Makefile,$(subst :, ,$(PATCH)))
 
 # All objects
-AMRLIB = $(AMROBJ) $(HYDROOBJ) $(PMOBJ) $(POISSONOBJ) $(SUBSUBOBJ)
+AMRLIB = $(AMROBJ) $(HYDROOBJ) $(PMOBJ) $(POISSONOBJ) $(SUB2OBJ)
 ifeq ($(RT),1)
 AMRLIB += $(RTOBJ)
 endif
@@ -263,10 +273,14 @@ write_patch.o: FORCE
 	 ../utils/scripts/cr_write_patch.sh $(PATCH)
 	 $(F90) $(FFLAGS) -c write_patch.f90 -o $@
 %.o:%.F
-	$(F90) $(FFLAGS) -c $^ -o $@ $(LIBS_OBJ)
+	$(F90) $(FFLAGS) -c $< -o $@ $(LIBS_OBJ)
 %.o:%.f90
-	$(F90) $(FFLAGS) -c $^ -o $@ $(LIBS_OBJ)
+	$(F90) $(FFLAGS) -c $< -o $@ $(LIBS_OBJ)
 FORCE:
+# Fortran module dependencies of SUB2 (the pattern rules do not track modules):
+# a change of sub2_parameters / sub2_commons rebuilds every object that uses them
+sub2_commons.o: sub2_parameters.o
+$(SUB2_COREOBJ) $(SUB2_RAMSESOBJ) $(SUB2_USERS): sub2_commons.o
 #############################################################################
 clean:
 	rm -f *.o *.$(MOD)
