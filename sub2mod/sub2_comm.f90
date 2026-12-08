@@ -53,6 +53,7 @@ subroutine sub2_init_inherit()
     !! From pm_commons
     sub2_ramparam%nsinkmax = nsinkmax
     sub2_ramparam%ir_cloud = ir_cloud
+    sub2_ramparam%point_mass_sink = point_mass_sink     !! amr_parameters (&SMBH_PARAMS)
 
     !! From hydro_commons (hydro_parameters): EOS, floors
     sub2_ramparam%gamma = gamma

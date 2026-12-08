@@ -166,6 +166,9 @@ module sub2_commons
         integer :: ncpu
         integer :: iogroupsizerep               !! RAMSES IOGROUPSIZEREP (group_ folders of the outputs)
         integer :: ir_cloud                     !! RAMSES ir_cloud: sink cloud radius in units of dx_min
+        logical :: point_mass_sink = .false.    !! RAMSES point_mass_sink (&SMBH_PARAMS): the central cloud
+                                                !! particle deposits the whole sink mass (CIC at the sink),
+                                                !! the others none (pm/rho_fine.f90)
         !! AGN feedback (RAMSES AGN_feedback parameters, sub2_feedback)
         logical :: sink_agn, spin_bh, mad_jet
         real(sub2_dp) :: eagn_t, eagn_k, x_floor, tagn, t2max, f_ek, mload, jetfrac

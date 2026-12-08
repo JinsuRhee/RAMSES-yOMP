@@ -991,6 +991,8 @@ contains
         integer :: dd, ie
         gmm = sub2_ramparam%factG*sub2_array(sind)%sink_mass
         if(gmm <= 0.0D0) return
+        !! point_mass_sink: RAMSES already has the point mass (one cell from the sink): no atmosphere to add
+        if(sub2_ramparam%point_mass_sink) return
         gam = sub2_ramparam%gamma;  gm1 = gam - 1.0D0;  ie = sub2_ndim + 2
         rcl = dble(sub2_ramparam%ir_cloud)*sub2_ramparam%scale &
             & *0.5D0**(sub2_ramparam%lmax - sub2_ramparam%nlevelsheld)/sub2_ramparam%aexp
@@ -1064,7 +1066,7 @@ end subroutine sub2_set_ghost_live
 !!     sink : cloud particles (pm/sink_particle.f90, create_cloud_from_sink) on
 !!            the lattice (i,j,k)*dx_min/2, |x| <= ir_cloud*dx_min, mass
 !!            M_sink/ncloud each, dx_min = scale*0.5**(lmax - nlevelsheld)/aexp,
-!!            CIC on the finest cells
+!!            CIC on the finest cells (point_mass_sink: M_sink on the central one)
 !!     gas  : (rho_c - rho_tot) * V(cell c overlap grid box), at the centre of c
 !!            (splitbc; massbc: the whole cell, (rho_c - rho_tot) L^3, for the
 !!            overlapping cells and the sub2_bc_massnb layers around them
@@ -1110,17 +1112,38 @@ subroutine sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
     allocate(cm(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3)))
     cm = 0.0D0
 
-    !! Sink cloud (same loop and test as RAMSES), CIC on the finest cells
-    ncl = 0
-    do kk=-2*ir, 2*ir
-        do jj=-2*ir, 2*ir
-            do ii=-2*ir, 2*ir
-                p = (/dble(ii), dble(jj), dble(kk)/)*dxc/2.0D0
-                if(sqrt(sum(p**2)) <= rcl) ncl = ncl + 1
+    !! Sink cloud (same loop and test as RAMSES), CIC on the finest cells.
+    !! point_mass_sink: the central particle (p = 0) carries the whole sink mass.
+    if(sub2_ramparam%point_mass_sink) then
+        mcl = sub2_array(sind)%sink_mass
+        if(mcl /= 0.0D0) then
+            u  = -xref/lf
+            i0 = floor(u)
+            fr = u - dble(i0)
+            wc(1,:) = 1.0D0 - fr
+            wc(2,:) = fr
+            do c=1, 2
+                do b=1, 2
+                    do a=1, 2
+                        cm(i0(1)+a-1, i0(2)+b-1, i0(3)+c-1) = cm(i0(1)+a-1, i0(2)+b-1, i0(3)+c-1) &
+                            & + mcl*wc(a,1)*wc(b,2)*wc(c,3)
+                    end do
+                end do
+            end do
+        end if
+        mcl = 0.0D0                                         !! skip the cloud loop below
+    else
+        ncl = 0
+        do kk=-2*ir, 2*ir
+            do jj=-2*ir, 2*ir
+                do ii=-2*ir, 2*ir
+                    p = (/dble(ii), dble(jj), dble(kk)/)*dxc/2.0D0
+                    if(sqrt(sum(p**2)) <= rcl) ncl = ncl + 1
+                end do
             end do
         end do
-    end do
-    mcl = sub2_array(sind)%sink_mass/dble(max(ncl, 1))
+        mcl = sub2_array(sind)%sink_mass/dble(max(ncl, 1))
+    end if
     if(mcl /= 0.0D0) then
         do kk=-2*ir, 2*ir
             do jj=-2*ir, 2*ir
@@ -1357,7 +1380,8 @@ end subroutine sub2_split_prism
 !! Mass of the cloud of a sink of mass msk (RAMSES create_cloud_from_sink: particles of
 !! mass msk/ncloud on the lattice (i,j,k) dx_min/2 within ir_cloud dx_min of the sink),
 !! deposited by CIC on the finest cell (size dx_min) whose centre is xrel from the sink,
-!! as rho_fine does (the same lattice as sub2_split_self).
+!! as rho_fine does (the same lattice as sub2_split_self). point_mass_sink: the whole
+!! mass on the central particle, CIC at the sink.
 real(kind=8) function sub2_cloud_mass(msk, xrel)
     use sub2_commons
     implicit none
@@ -1370,6 +1394,11 @@ real(kind=8) function sub2_cloud_mass(msk, xrel)
     dxc = sub2_ramparam%scale*0.5D0**(sub2_ramparam%lmax - sub2_ramparam%nlevelsheld)/sub2_ramparam%aexp
     rcl = dble(ir)*dxc
     sub2_cloud_mass = 0.0D0
+    !! point_mass_sink: the whole mass on the central particle (at the sink)
+    if(sub2_ramparam%point_mass_sink) then
+        sub2_cloud_mass = msk*product(max(1.0D0 - abs(xrel)/dxc, 0.0D0))
+        return
+    end if
     ncl = 0
     w = 0.0D0
     do kk=-2*ir, 2*ir
