@@ -102,6 +102,6 @@ references). Updated 2026-12-06.
 ## Manual
 
 - The theory section is incomplete.
-- Implementation section to be reorganised (outline: `note/implementation_outline.md`).
+- Implementation section reorganised (2026-12-07). The three older figures `images/impl_bc_*.pdf` could be redrawn in TikZ to match.
 - Mark or redo the results affected by `rho_ana` (test9, `gravity_type = -3`, before
   `b04c5a9`).

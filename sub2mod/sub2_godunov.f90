@@ -174,6 +174,11 @@ subroutine sub2_godunov(sind, dt)
                 end if
             else if(allocated(sub2_array(sind)%gslope)) then
                 dq(key,1:nv,d) = sub2_array(sind)%gslope(n,1:nv,d)
+                !! ghost depletion: rho and P of the ghost x gscl, so their slopes too
+                if(allocated(sub2_array(sind)%gscl)) then
+                    dq(key,1,d)  = sub2_array(sind)%gscl(n)*dq(key,1,d)
+                    dq(key,ie,d) = sub2_array(sind)%gscl(n)*dq(key,ie,d)
+                end if
             else
                 dq(key,1:nv,d) = 0.0D0
             end if

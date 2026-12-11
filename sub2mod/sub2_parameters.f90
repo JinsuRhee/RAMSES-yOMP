@@ -91,6 +91,18 @@ module sub2_parameters
     !! radius (inflow, not hydrostatic, inside). The ghost slopes get the gradient of
     !! the correction.  [default .false.]
     logical ::sub2_bc_atm = .false.
+    !! Active mode, live lattice modes: ghost depletion. The ghosts hold the RAMSES cells
+    !! next to the grid fixed for the whole fine step, so the grid could draw more gas
+    !! from a cell than it holds (sub2_sync_cells then keeps the excess pending and the
+    !! cell is emptied over the next fine steps). Per RAMSES cell b next to the box (the
+    !! donor of the box faces whose ghost lies in b and the interior cell in another
+    !! RAMSES cell), at every sub-step: m_in = mass that entered the grid through these
+    !! faces since the start of the fine step (lab frame), M_b = its mass at the start;
+    !! its ghosts get rho and P (and their slopes) x s = max(0, 1 - m_in/(f M_b)),
+    !! v and T kept (s <= 1: no change for an outflow). f = sub2_bc_deplete; 0.5 = the
+    !! mass limit of sub2_sync_cells (a donor gives at most half its mass per fine
+    !! step). 0: off.  [default 0.5]
+    real(kind(1.0D0)) ::sub2_bc_deplete = 0.5D0
 
     !! Poisson solver (sub2_fine_potential.f90)
     !!   'sor' : red-black successive over-relaxation
@@ -240,7 +252,7 @@ module sub2_parameters
 
     namelist/sub2_params/sub2_on,sub2_debug,sub2_nn,sub2_ndim, &
         & sub2_ic_type,sub2_ic_rc,sub2_ic_alpha, &
-        & sub2_debug_bc, sub2_bc_massnb, sub2_mp_lmax, sub2_mp_exact, sub2_bc_tinterp, sub2_bc_atm, sub2_restart_dir, &
+        & sub2_debug_bc, sub2_bc_massnb, sub2_mp_lmax, sub2_mp_exact, sub2_bc_tinterp, sub2_bc_atm, sub2_bc_deplete, sub2_restart_dir, &
         & sub2_poisson_type, sub2_poisson_tol, sub2_poisson_maxiter, sub2_poisson_every, sub2_time_integ, &
         & sub2_riemann, sub2_slope_type, &
         & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &

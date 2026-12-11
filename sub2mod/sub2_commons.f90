@@ -62,6 +62,22 @@ module sub2_commons
         logical :: gprev_ok = .false.
         logical :: gdot_on  = .false.
 
+        !! Active mode, ghost depletion (sub2_bc_deplete > 0, live lattice modes;
+        !! sub2_set_ghost_live once per fine step, sub2_boundary every sub-step):
+        !!   gdon(n)    : donor slot of ghost n, 1 + (l1+1) + 4 (l2+1) + 16 (l3+1) with l the
+        !!                RAMSES lattice cell of the ghost relative to the box (-1..2);
+        !!                0: no transfer face (edge or corner ghost, or ghost and interior
+        !!                cell in the same RAMSES cell)
+        !!   gvn(n)     : frame velocity along the outward normal of the face of ghost n
+        !!                (outflow through the fixed face = bflux + gvn bstate, mass)
+        !!   gscl(n)    : depletion factor s of ghost n in the current sub-step
+        !!   ghyd0(n,:) : ghost state set by sub2_set_ghost_live (undepleted, tau = 0)
+        !!   dep_m(b)   : mass of donor cell b at the start of the fine step (0: none)
+        integer, dimension(:), allocatable :: gdon
+        real(sub2_dp), dimension(:), allocatable :: gvn, gscl
+        real(sub2_dp), dimension(:,:), allocatable :: ghyd0
+        real(sub2_dp), dimension(1:64) :: dep_m = 0.0D0
+
         !! Velocity of the sink frame in which the grid velocities are expressed
         !! (sub2_frame_update); vframe_ok = .false. until it is known (new restart)
         real(sub2_dp), dimension(1:3) :: vframe = 0.0D0

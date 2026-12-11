@@ -228,7 +228,8 @@ subroutine sub2_sync_cells
   use pm_commons, only: nsink, idsink
   use mpi_mod
   use sub2_commons, only: sub2_on, sub2_active, sub2_synfs, sub2_syna, sub2_syno, sub2_npair, &
-       & sub2_nrslot, sub2_rcell, sub2_rflux, sub2_npend, sub2_pendi, sub2_pendu
+       & sub2_nrslot, sub2_rcell, sub2_rflux, sub2_npend, sub2_pendi, sub2_pendu, &
+       & sub2_restrict_on=>sub2_restrict, sub2_synst
   implicit none
   !------------------------------------------------------------------------
   ! SUB2, active mode: transport exchange (amr_step, nlevelmax, after
@@ -246,17 +247,27 @@ subroutine sub2_sync_cells
   ! step; every transfer from it is scaled by one factor g on both sides (so mass,
   ! momentum and energy stay conserved) and (1 - g) D stays pending for the next fine
   ! step, so that the RAMSES cells catch up with SUB2 (a blow-out empties the grid in
-  ! one fine step). The internal energy stays above the floor (message otherwise).
+  ! one fine step).
+  ! Donor outside the grid (sub2_restrict: a cell no grid covers, the inflow side):
+  ! the transfer g D keeps its mass, but carries the momentum, energy and scalars of
+  ! the donor per mass (u_donor/rho_donor), on both sides: the donor keeps its specific
+  ! state (upwind; the extra mass of SUB2 cannot drain its internal energy), the
+  ! receiving covered cell takes the grid state at the restriction anyway. The donor
+  ! values come from its owner (in the same MPI_ALLREDUCE as g).
+  ! Internal energy floor (add_cell): kinetic energy is turned into internal energy
+  ! (E kept); energy is created only if E itself is below the floor (message with it).
   ! Hydro solver only (no NENER).
   !------------------------------------------------------------------------
   integer::isink,k,p,d,s,sl,su,side,ivar,n
-  integer::nlat,nt,ntmax,q,q2,m,ic,npn
+  integer::nlat,nt,ntmax,q,q2,m,ic,npn,nfl
   integer,dimension(1:3)::r3
   integer,dimension(:,:),allocatable::ti
   integer,dimension(:),allocatable::dci
   real(dp),dimension(:,:),allocatable::tu
   real(dp),dimension(:),allocatable::g
-  real(dp)::rem,mpend
+  real(dp),dimension(:,:),allocatable::spc
+  real(dp),dimension(1:nvar)::tq
+  real(dp)::rem,mpend,ecre
   logical::own
   integer,external::sub2_sync_entry
   integer,dimension(1:3)::rl,rr
@@ -371,16 +382,27 @@ subroutine sub2_sync_cells
   !    its cell gives over all transfers and sets g = min(1, m/2 / sum); a cell of
   !    the transfer below nlevelmax gives g = 0 (it stays pending); MIN over ranks.
   !    (O(n^2) in the transfers with a donor on this rank: few grids per rank)
-  allocate(g(1:max(nt,1)),dci(1:max(nt,1)))
+  !    The owner of a donor outside the grid also sets its values per mass (spc(1:,q),
+  !    spc(0,q) = 1: transfer at the donor's specific state; summed over ranks below)
+  allocate(g(1:max(nt,1)),dci(1:max(nt,1)),spc(0:nvar,1:max(nt,1)))
   g=1d0
   dci=0
+  spc=0d0
   do q=1,nt
      do side=0,1
         r3=ti(1:3,q)
         if(side==1)r3(ti(4,q))=modulo(r3(ti(4,q))+1,nlat)
         call abs_cell(r3,ic,own)
         if(cpu_map(ic)==myid .and. clu/=nlevelmax)g(q)=0d0
-        if(own .and. ((side==0 .and. tu(1,q)>0d0) .or. (side==1 .and. tu(1,q)<0d0)))dci(q)=ic
+        if(own .and. ((side==0 .and. tu(1,q)>0d0) .or. (side==1 .and. tu(1,q)<0d0)))then
+           dci(q)=ic
+           if(sub2_restrict_on .and. uold(ic,1)>0d0)then
+              if(.not.covered(r3))then
+                 spc(0,q)=1d0
+                 spc(1:nvar,q)=uold(ic,1:nvar)/uold(ic,1)
+              end if
+           end if
+        end if
      end do
   end do
   do q=1,nt
@@ -397,20 +419,32 @@ subroutine sub2_sync_cells
      call MPI_ALLREDUCE(g,buf_all(:,1,1),nt,MPI_DOUBLE_PRECISION,MPI_MIN,MPI_COMM_WORLD,info)
      g(1:nt)=buf_all(1:nt,1,1)
      deallocate(buf_all)
+     if(sub2_restrict_on)then
+        allocate(buf_all(0:nvar,1:nt,1))
+        call MPI_ALLREDUCE(spc(:,1:nt),buf_all(:,:,1),(nvar+1)*nt,MPI_DOUBLE_PRECISION,MPI_SUM, &
+             & MPI_COMM_WORLD,info)
+        spc(:,1:nt)=buf_all(:,1:nt,1)
+        deallocate(buf_all)
+     end if
   end if
 #endif
 
-  ! 4. the owners apply g D: lower cell -g D, upper cell +g D; (1 - g) D stays pending
+  ! 4. the owners apply g D: lower cell -g D, upper cell +g D; (1 - g) D stays pending.
+  !    Donor outside the grid: g D_rho at the donor's values per mass.
   npn=0
   mpend=0d0
+  ecre=0d0
+  nfl=0
   do q=1,nt
      if(g(q)>0d0)then
+        tq=g(q)*tu(1:nvar,q)
+        if(spc(0,q)>0.5d0)tq(2:nvar)=tq(1)*spc(2:nvar,q)
         call abs_cell(ti(1:3,q),ic,own)
-        if(own)call add_cell(ic,-g(q)*tu(1:nvar,q))
+        if(own)call add_cell(ic,-tq)
         r3=ti(1:3,q)
         r3(ti(4,q))=modulo(r3(ti(4,q))+1,nlat)
         call abs_cell(r3,ic,own)
-        if(own)call add_cell(ic,g(q)*tu(1:nvar,q))
+        if(own)call add_cell(ic,tq)
      end if
      if(g(q)<1d0)then
         npn=npn+1
@@ -428,9 +462,34 @@ subroutine sub2_sync_cells
      if(myid==1)write(*,'(a,i6,a,es12.4)')' SUBSUB sub2_sync_cells: mass limit, pending transfers',npn, &
           & '   pending |mass|',mpend
   end if
-  deallocate(ti,tu,g,dci)
+  deallocate(ti,tu,g,dci,spc)
+  if(nfl>0)write(*,'(a,i6,a,i6,a,es12.4)')' SUBSUB sub2_sync_cells: internal energy floor, myid',myid, &
+       & '   cells',nfl,'   energy created',ecre
 
 contains
+  !! is the cell of the finest lattice index r (absolute) covered by a grid?
+  !! (covered part sub2_synst(6,b,k) > 0 of the RAMSES cells b of the grids)
+  logical function covered(r)
+    integer,dimension(1:3),intent(in)::r
+    integer::is,kk,bb,dd
+    integer,dimension(1:3)::rb
+    covered=.false.
+    do is=1,nsink
+       kk=sub2_sync_entry(is)
+       if(kk<=0)cycle
+       do bb=1,8
+          if(sub2_synst(6,bb,kk)<=0d0)cycle
+          do dd=1,3
+             rb(dd)=modulo(sub2_syno(dd,kk)+ibits(bb-1,dd-1,1),nlat)
+          end do
+          if(all(rb==r))then
+             covered=.true.
+             return
+          end if
+       end do
+    end do
+  end function covered
+
   !! cell of lattice r (relative to sub2_syno(:,k)), owned here and at nlevelmax?
   !! (clu: its level)
   subroutine find_cell(r,ic,own)
@@ -472,18 +531,27 @@ contains
   end function slot
 
   !! add du (extensive) to cell ic (the mass limit is applied by the caller);
-  !! internal energy kept above the floor
+  !! internal energy kept above the floor emin: first from the kinetic energy (the
+  !! velocity is scaled down, E kept), energy is created (ecre, nfl) only when E < emin
   subroutine add_cell(ic,du)
     integer,intent(in)::ic
     real(dp),dimension(1:nvar),intent(in)::du
-    real(dp)::dens,ekin,eint
+    real(dp)::dens,ekin,eint,emin,etot
     uold(ic,1:nvar)=uold(ic,1:nvar)+du/vol
     dens=uold(ic,1)
     ekin=0.5d0*sum(uold(ic,2:ndim+1)**2)/dens
-    eint=uold(ic,ndim+2)-ekin
-    if(eint<dens*smallc**2/gamma/(gamma-1d0))then
-       write(*,'(a)')' SUBSUB sub2_sync_cells: internal energy floor'
-       uold(ic,ndim+2)=ekin+dens*smallc**2/gamma/(gamma-1d0)
+    etot=uold(ic,ndim+2)
+    eint=etot-ekin
+    emin=dens*smallc**2/gamma/(gamma-1d0)
+    if(eint<emin)then
+       nfl=nfl+1
+       if(etot>emin)then
+          uold(ic,2:ndim+1)=uold(ic,2:ndim+1)*sqrt((etot-emin)/ekin)
+       else
+          ecre=ecre+(emin-etot)*vol
+          uold(ic,2:ndim+1)=0d0
+          uold(ic,ndim+2)=emin
+       end if
     end if
   end subroutine add_cell
 end subroutine sub2_sync_cells

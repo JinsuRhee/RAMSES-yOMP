@@ -527,6 +527,12 @@ subroutine sub2_init_readparam()
         end if
         call sub2_cleanstop()
     end if
+    if(sub2_bc_deplete < 0.0D0 .or. sub2_bc_deplete > 1.0D0) then
+        if(sub2_ramparam%myid .eq. 1) then
+            call sub2_log('sub2_bc_deplete must be in [0, 1] (0: off)', 'sub2_init_readparam')
+        end if
+        call sub2_cleanstop()
+    end if
     if(sub2_bc_issplit .and. sub2_ndim /= 3) then
         if(sub2_ramparam%myid .eq. 1) then
             call sub2_log('splitbc2-3 / sinkbc2-3 / massbc2-3 need sub2_ndim = 3', 'sub2_init_readparam')

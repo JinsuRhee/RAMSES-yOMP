@@ -450,6 +450,7 @@ subroutine sub2_boundary(sind)
     integer :: n, key, src, idim
     integer, dimension(1:3) :: idx
     real(sub2_dp), dimension(1:5) :: h        !! sub2_nhydro <= 5
+    logical :: ldep, lext
 
     select case(sub2_bc_mode)
 
@@ -489,10 +490,20 @@ subroutine sub2_boundary(sind)
         !! called in sub2_fine_update); with sub2_bc_tinterp extrapolated in time
         !! to the start of the sub-step, sub2_tbnd (the state at tau = 0 is the
         !! one of sub2_set_ghost_live, kept as it is)
-        if(sub2_array(sind)%gdot_on .and. sub2_tbnd > 0.0D0) then
+        !! Ghost depletion (sub2_bc_deplete, active mode): the ghosts of each donor cell
+        !! x s (sub2_deplete_scale) from the mass that entered the grid so far
+        ldep = allocated(sub2_array(sind)%gdon)
+        lext = sub2_array(sind)%gdot_on .and. sub2_tbnd > 0.0D0
+        if(ldep) call sub2_deplete_scale(sind)
+        if(lext .or. ldep) then
             !$omp do private(n,h) schedule(static)
             do n=1, sub2_nghost
-                call sub2_ghost_state(sind, n, sub2_tbnd, h)
+                if(lext) then
+                    call sub2_ghost_state(sind, n, sub2_tbnd, h)
+                else
+                    h(1:sub2_nhydro) = sub2_array(sind)%ghyd0(n, 1:sub2_nhydro)
+                end if
+                if(ldep) h(1:sub2_nhydro) = sub2_array(sind)%gscl(n)*h(1:sub2_nhydro)
                 sub2_array(sind)%hydro(sub2_ghostkey(n), 1:sub2_nhydro) = h(1:sub2_nhydro)
             end do
             !$omp end do
@@ -500,6 +511,53 @@ subroutine sub2_boundary(sind)
     end select
 
 end subroutine sub2_boundary
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Ghost depletion (sub2_bc_deplete > 0, active mode, live lattice modes), at the start
+!! of every sub-step (sub2_boundary; inside the parallel region, work in !$omp single):
+!!   m_in(b) = - sum over the ghosts n of donor b of (bflux(n,1) + gvn(n) bstate(n,1)),
+!!             the mass that entered the grid from RAMSES cell b through the fixed faces
+!!             since the start of the fine step
+!!   s(b)    = max(0, min(1, 1 - m_in(b)/(f M_b))),  f = sub2_bc_deplete,
+!!             M_b = dep_m(b) (s = 1 for a donor of unknown mass)
+!!   gscl(n) = s(gdon(n)), 1 for the other ghosts.
+!! Scaling the conservative ghost state by s scales rho and P (and E) and keeps v and
+!! T; sub2_godunov scales the ghost slopes of rho and P by gscl too. The work is
+!! O(sub2_nghost) per sub-step, small next to the hydro of the interior.
+subroutine sub2_deplete_scale(sind)
+    use sub2_commons
+    implicit none
+
+    integer, intent(in) :: sind
+
+    integer :: n, b
+    real(sub2_dp), dimension(1:64) :: min_b, s
+
+    !$omp single
+    associate(g => sub2_array(sind))
+    min_b = 0.0D0
+    do n=1, sub2_nghost
+        b = g%gdon(n)
+        if(b == 0) cycle
+        min_b(b) = min_b(b) - (g%bflux(n,1) + g%gvn(n)*g%bstate(n,1))
+    end do
+    do b=1, 64
+        s(b) = 1.0D0
+        if(g%dep_m(b) > 0.0D0) s(b) = max(0.0D0, min(1.0D0, 1.0D0 - min_b(b)/(sub2_bc_deplete*g%dep_m(b))))
+    end do
+    do n=1, sub2_nghost
+        if(g%gdon(n) > 0) then
+            g%gscl(n) = s(g%gdon(n))
+        else
+            g%gscl(n) = 1.0D0
+        end if
+    end do
+    end associate
+    !$omp end single
+
+end subroutine sub2_deplete_scale
 !################################################################
 !################################################################
 !################################################################

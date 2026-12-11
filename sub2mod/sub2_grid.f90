@@ -56,6 +56,15 @@ subroutine sub2_allocate_array(sind)
         allocate(sub2_array(sind)%gqdot(1:sub2_nghost, 1:sub2_nhydro))
         sub2_array(sind)%gq    = 0.0D0
         sub2_array(sind)%gqdot = 0.0D0
+        if(sub2_active .and. sub2_bc_deplete > 0.0D0 .and. sub2_bc_mode /= sub2_bc_live1) then
+            allocate(sub2_array(sind)%gdon(1:sub2_nghost), sub2_array(sind)%gvn(1:sub2_nghost))
+            allocate(sub2_array(sind)%gscl(1:sub2_nghost), sub2_array(sind)%ghyd0(1:sub2_nghost, 1:sub2_nhydro))
+            sub2_array(sind)%gdon  = 0
+            sub2_array(sind)%gvn   = 0.0D0
+            sub2_array(sind)%gscl  = 1.0D0
+            sub2_array(sind)%ghyd0 = 0.0D0
+            sub2_array(sind)%dep_m = 0.0D0
+        end if
     end if
     sub2_array(sind)%gprev_ok  = .false.
     sub2_array(sind)%gdot_on   = .false.
@@ -86,6 +95,10 @@ subroutine sub2_deallocate_array(sind)
     if(allocated(sub2_array(sind)%bstate)) deallocate(sub2_array(sind)%bstate)
     if(allocated(sub2_array(sind)%gq)) deallocate(sub2_array(sind)%gq)
     if(allocated(sub2_array(sind)%gqdot)) deallocate(sub2_array(sind)%gqdot)
+    if(allocated(sub2_array(sind)%gdon)) deallocate(sub2_array(sind)%gdon)
+    if(allocated(sub2_array(sind)%gvn)) deallocate(sub2_array(sind)%gvn)
+    if(allocated(sub2_array(sind)%gscl)) deallocate(sub2_array(sind)%gscl)
+    if(allocated(sub2_array(sind)%ghyd0)) deallocate(sub2_array(sind)%ghyd0)
 
 end subroutine sub2_deallocate_array
 !################################################################
@@ -132,6 +145,18 @@ subroutine sub2_move_array(src, dst)
         if(allocated(sub2_array(dst)%gq)) deallocate(sub2_array(dst)%gq)
         if(allocated(sub2_array(dst)%gqdot)) deallocate(sub2_array(dst)%gqdot)
     end if
+    if(allocated(sub2_array(src)%gdon)) then
+        call move_alloc(sub2_array(src)%gdon, sub2_array(dst)%gdon)
+        call move_alloc(sub2_array(src)%gvn, sub2_array(dst)%gvn)
+        call move_alloc(sub2_array(src)%gscl, sub2_array(dst)%gscl)
+        call move_alloc(sub2_array(src)%ghyd0, sub2_array(dst)%ghyd0)
+    else
+        if(allocated(sub2_array(dst)%gdon)) deallocate(sub2_array(dst)%gdon)
+        if(allocated(sub2_array(dst)%gvn)) deallocate(sub2_array(dst)%gvn)
+        if(allocated(sub2_array(dst)%gscl)) deallocate(sub2_array(dst)%gscl)
+        if(allocated(sub2_array(dst)%ghyd0)) deallocate(sub2_array(dst)%ghyd0)
+    end if
+    sub2_array(dst)%dep_m = sub2_array(src)%dep_m
 
     !! scalar components
     sub2_array(dst)%sink_ind  = sub2_array(src)%sink_ind
@@ -872,6 +897,8 @@ subroutine sub2_set_ghost_live(sind)
             sub2_array(sind)%phiprev  = sub2_array(sind)%phiext
             sub2_array(sind)%eprev_ok = .true.
         end if
+        !! Active mode, ghost depletion: donor cells of the face ghosts and their masses
+        if(allocated(sub2_array(sind)%gdon)) call deplete_setup()
         deallocate(lat, pv)
     end if
 
@@ -1044,6 +1071,69 @@ contains
         qq(sub2_ndim+2) = max((sub2_ramparam%gamma - 1.0D0)*(hc(sub2_ndim+2) - 0.5D0*qq(1)*e2), &
             & qq(1)*sub2_ramparam%smallc**2/sub2_ramparam%gamma)
     end subroutine prim
+
+    !! Ghost depletion (sub2_bc_deplete): for every face ghost whose face separates two
+    !! RAMSES cells (the box faces of sub2_sync_collect), the donor slot of its RAMSES
+    !! cell (lattice cell relative to the box, as sub2_sync_collect), the outward frame
+    !! velocity of its face, and the donor mass (cell value of its record x L^3);
+    !! the undepleted ghost state ghyd0 of every ghost; s = 1.
+    subroutine deplete_setup()
+        integer :: n2, kk, ic, dd, e1, l, slot, krd
+        integer, dimension(1:3) :: gi, ii, lg, li, o, mm
+        real(sub2_dp) :: bl, hl
+        real(sub2_dp), dimension(1:3) :: xs, xg, xi, rr
+        real(sub2_dp), dimension(1:sub2_nhydro) :: hh
+        bl = sub2_info%boxlen
+        hl = 0.5D0*bl
+        xs = sub2_sinkarray(sub2_array(sind)%sink_ind)%sink_pos
+        do dd=1, 3
+            o(dd) = floor((xs(dd) - hl)/bl)
+        end do
+        associate(g => sub2_array(sind))
+        g%gdon  = 0
+        g%gvn   = 0.0D0
+        g%gscl  = 1.0D0
+        g%dep_m = 0.0D0
+        do n2=1, sub2_nghost
+            kk = sub2_ghostkey(n2)
+            g%ghyd0(n2, :) = g%hydro(kk, 1:sub2_nhydro)
+            gi = (/sub2_key1tox(kk), sub2_key1toy(kk), sub2_key1toz(kk)/)
+            ic = 0
+            e1 = 1
+            do dd=1, 3
+                if(gi(dd) < 1 .or. gi(dd) > sub2_nn) then
+                    ic = ic + 1
+                    e1 = dd
+                end if
+            end do
+            if(ic /= 1) cycle                                   !! edge and corner ghosts
+            ii = gi
+            ii(e1) = min(max(gi(e1), 1), sub2_nn)
+            do l=1, 3
+                xg(l) = xs(l) + (dble(gi(l)) - 0.5D0)*sub2_info%dx - hl
+                xi(l) = xs(l) + (dble(ii(l)) - 0.5D0)*sub2_info%dx - hl
+                lg(l) = floor(xg(l)/bl) - o(l)
+                li(l) = floor(xi(l)/bl) - o(l)
+            end do
+            if(lg(e1) == li(e1)) cycle                          !! inside one RAMSES cell
+            if(any(lg < -1) .or. any(lg > 2)) cycle
+            slot = 1 + (lg(1) + 1) + 4*(lg(2) + 1) + 16*(lg(3) + 1)
+            g%gdon(n2) = slot
+            g%gvn(n2)  = merge(1.0D0, -1.0D0, gi(e1) > sub2_nn)*g%vframe(e1)
+            if(g%dep_m(slot) <= 0.0D0) then
+                call ghost_r(kk, rr)
+                mm  = ceiling((rr - xref)/lf - 0.5D0)
+                krd = 0
+                if(all(mm >= mlo) .and. all(mm <= mhi)) krd = lat(mm(1), mm(2), mm(3))
+                if(krd > 0) then
+                    call sub2_ramses_to_hydro(sub2_bc(sub2_bc_u:sub2_bc_u+sub2_ncellvar-1, krd), vs, hh)
+                    g%dep_m(slot) = max(hh(1), 0.0D0)*lf**sub2_ndim
+                end if
+            end if
+        end do
+        !! a donor without mass gives nothing (s = 0 from the start)
+        end associate
+    end subroutine deplete_setup
 
     !! Ghost cell centre relative to the sink (0 in inactive dimensions)
     subroutine ghost_r(kk, rr)
