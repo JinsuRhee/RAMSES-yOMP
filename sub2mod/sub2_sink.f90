@@ -256,9 +256,20 @@ subroutine sub2_sync_cells
   ! values come from its owner (in the same MPI_ALLREDUCE as g).
   ! Internal energy floor (add_cell): kinetic energy is turned into internal energy
   ! (E kept); energy is created only if E itself is below the floor (message with it).
+  ! Diagnostic (only in a fine step where the mass limit is hit, g < 1 for some
+  ! transfer; one more MPI_ALLREDUCE then): for every limited transfer one line
+  !   SUBSUB sync_diag nstep t  i j k d  g  F_S  a F_R  pend_in  M_don  give_tot
+  !                    e_l  e_u  a
+  ! (mass part, code units: F_S, a F_R this fine step, 0 if the pair is only pending;
+  ! pend_in the pending mass carried in; M_don the donor mass; give_tot all it gives;
+  ! e_l, e_u the internal energy per mass of the lower and upper cell).
   ! Hydro solver only (no NENER).
   !------------------------------------------------------------------------
   integer::isink,k,p,d,s,sl,su,side,ivar,n
+  real(dp),dimension(:,:,:),allocatable::dgp
+  integer,dimension(:,:),allocatable::qsrc
+  real(dp),dimension(:,:),allocatable::dgq
+  real(dp)::ek
   integer::nlat,nt,ntmax,q,q2,m,ic,npn,nfl
   integer,dimension(1:3)::r3
   integer,dimension(:,:),allocatable::ti
@@ -290,8 +301,9 @@ subroutine sub2_sync_cells
   vol=dxm**ndim
 
   ! 1. corrections on the owner of the lower cell (or of the upper one)
-  allocate(buf(1:nvar,1:sub2_npair,1:nsink))
+  allocate(buf(1:nvar,1:sub2_npair,1:nsink),dgp(1:2,1:sub2_npair,1:nsink))
   buf=0d0
+  dgp=0d0
   do isink=1,nsink
      k=sub2_sync_entry(isink)
      if(k<=0)cycle
@@ -325,6 +337,8 @@ subroutine sub2_sync_cells
            end do
         end if
         buf(1:nvar,p,isink)=dd
+        dgp(1,p,isink)=sub2_synfs(1,p,k)
+        dgp(2,p,isink)=a*fr(1)
      end do
   end do
 #ifndef WITHOUTMPI
@@ -346,6 +360,9 @@ subroutine sub2_sync_cells
   end if
   ntmax=nsink*sub2_npair+sub2_npend
   allocate(ti(1:4,1:max(ntmax,1)),tu(1:nvar,1:max(ntmax,1)))
+  allocate(qsrc(1:2,1:max(ntmax,1)),dgq(1:8,1:max(ntmax,1)))
+  qsrc=0
+  dgq=0d0
   nt=0
   do isink=1,nsink
      k=sub2_sync_entry(isink)
@@ -358,6 +375,9 @@ subroutine sub2_sync_cells
         ti(1:3,nt)=modulo(sub2_syno(1:3,k)+rl,nlat)
         ti(4,nt)=d
         tu(1:nvar,nt)=buf(1:nvar,p,isink)
+        qsrc(1,nt)=p
+        qsrc(2,nt)=isink
+        dgq(8,nt)=sub2_syna(p,k)
      end do
   end do
   deallocate(buf)
@@ -376,6 +396,7 @@ subroutine sub2_sync_cells
         tu(1:nvar,m)=0d0
      end if
      tu(1:nvar,m)=tu(1:nvar,m)+sub2_pendu(1:nvar,n)
+     dgq(3,m)=sub2_pendu(1,n)
   end do
 
   ! 3. mass limit: the owner of the donor (l if D_rho > 0, else l + e_d) sums what
@@ -394,6 +415,10 @@ subroutine sub2_sync_cells
         if(side==1)r3(ti(4,q))=modulo(r3(ti(4,q))+1,nlat)
         call abs_cell(r3,ic,own)
         if(cpu_map(ic)==myid .and. clu/=nlevelmax)g(q)=0d0
+        if(own .and. uold(ic,1)>0d0)then
+           ek=0.5d0*sum(uold(ic,2:ndim+1)**2)/uold(ic,1)
+           dgq(6+side,q)=(uold(ic,ndim+2)-ek)/uold(ic,1)
+        end if
         if(own .and. ((side==0 .and. tu(1,q)>0d0) .or. (side==1 .and. tu(1,q)<0d0)))then
            dci(q)=ic
            if(sub2_restrict_on .and. uold(ic,1)>0d0)then
@@ -412,6 +437,8 @@ subroutine sub2_sync_cells
         if(dci(q2)==dci(q))rem=rem+abs(tu(1,q2))
      end do
      if(rem>0.5d0*uold(dci(q),1)*vol)g(q)=min(g(q),0.5d0*uold(dci(q),1)*vol/rem)
+     dgq(4,q)=uold(dci(q),1)*vol
+     dgq(5,q)=rem
   end do
 #ifndef WITHOUTMPI
   if(nt>0)then
@@ -428,6 +455,31 @@ subroutine sub2_sync_cells
      end if
   end if
 #endif
+  ! diagnostic of the limited transfers (g is the same on every rank here)
+  if(nt>0)then
+     if(any(g(1:nt)<1d0))then
+#ifndef WITHOUTMPI
+        allocate(buf_all(1:2,1:sub2_npair,1:nsink))
+        call MPI_ALLREDUCE(dgp,buf_all,2*sub2_npair*nsink,MPI_DOUBLE_PRECISION,MPI_SUM, &
+             & MPI_COMM_WORLD,info)
+        dgp=buf_all
+        deallocate(buf_all)
+        allocate(buf_all(4:7,1:nt,1))
+        call MPI_ALLREDUCE(dgq(4:7,1:nt),buf_all(:,:,1),4*nt,MPI_DOUBLE_PRECISION,MPI_SUM, &
+             & MPI_COMM_WORLD,info)
+        dgq(4:7,1:nt)=buf_all(:,1:nt,1)
+        deallocate(buf_all)
+#endif
+        if(myid==1)then
+           do q=1,nt
+              if(g(q)>=1d0)cycle
+              if(qsrc(1,q)>0)dgq(1:2,q)=dgp(1:2,qsrc(1,q),qsrc(2,q))
+              write(*,'(a,i8,es14.6,4i7,f8.4,8es12.4)')' SUBSUB sync_diag',nstep,t,ti(1:4,q),g(q), &
+                   & dgq(1:8,q)
+           end do
+        end if
+     end if
+  end if
 
   ! 4. the owners apply g D: lower cell -g D, upper cell +g D; (1 - g) D stays pending.
   !    Donor outside the grid: g D_rho at the donor's values per mass.
@@ -462,7 +514,7 @@ subroutine sub2_sync_cells
      if(myid==1)write(*,'(a,i6,a,es12.4)')' SUBSUB sub2_sync_cells: mass limit, pending transfers',npn, &
           & '   pending |mass|',mpend
   end if
-  deallocate(ti,tu,g,dci,spc)
+  deallocate(ti,tu,g,dci,spc,dgp,qsrc,dgq)
   if(nfl>0)write(*,'(a,i6,a,i6,a,es12.4)')' SUBSUB sub2_sync_cells: internal energy floor, myid',myid, &
        & '   cells',nfl,'   energy created',ecre
 
