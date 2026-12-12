@@ -134,6 +134,7 @@ subroutine sub2_fine_compute(sind, dt)
             call sub2_hydro(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_bondi) call sub2_accrete(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_auto)  call sub2_accrete_auto(sind, dt_sub)
+            if(sub2_acc_mode == sub2_acc_kang25) call sub2_accrete_kang25(sind, dt_sub)
             if(sub2_fb_on) call sub2_feedback(sind, dt_sub)
             !$omp master
             call lap(sub2_lg_hydro)
@@ -157,6 +158,7 @@ subroutine sub2_fine_compute(sind, dt)
             !! and the second half kick see the gas that is left)
             if(sub2_acc_mode == sub2_acc_bondi) call sub2_accrete(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_auto)  call sub2_accrete_auto(sind, dt_sub)
+            if(sub2_acc_mode == sub2_acc_kang25) call sub2_accrete_kang25(sind, dt_sub)
             if(sub2_fb_on) call sub2_feedback(sind, dt_sub)
             !$omp master
             call lap(sub2_lg_hydro)
@@ -881,6 +883,144 @@ subroutine sub2_accrete_auto(sind, dt)
     !$omp end single
 
 end subroutine sub2_accrete_auto
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Accretion onto the host sink over dt (sub2_accretion = 'kang25'), once per sub-step:
+!! the sink accretion of Kang et al. (2025, A&A 693, A149; Sect. 2.2.2 and App. A.1.2,
+!! after Bleuler & Teyssier 2014 and Krumholz et al. 2004) on the SUB2 cells.
+!!   accretion zone: the cells n with r_n <= r_acc = sub2_acc_rcells dx (the paper:
+!!     2 dx_min; sub2_acckey); c_s^2 and v (relative to the sink) mass weighted over it
+!!     (not stated in the paper: as RAMSES compute_accretion_rate)
+!!   switch: flux scheme if r_sonic = G M_sink/(2 c_s^2) > r_acc, else Bondi-Hoyle
+!!   (flux) Eq. (11): Mdot = - (net mass flux out of the zone) = - sum over the faces
+!!     between a zone cell and a cell outside it of rho v . n_out dx^2, with the mean of
+!!     the two cells (the paper: "the inflowing mass flux at the boundary"; clipped at 0,
+!!     not stated in the paper)
+!!   (Bondi-Hoyle) Eq. (10) without lambda: Mdot = sub2_acc_alpha 4 pi rho_k (G M)^2/
+!!     (c_s^2 + v^2)^(3/2), M = M_sink + M_gas(zone) (App. A.1.2), rho_k the mean with
+!!     the kernel exp(-r^2/r_k^2) of Krumholz et al. (2004): r_k = r_BH = G M/(c_s^2 + v^2)
+!!     limited to [dx/4, r_acc/2]
+!!   removal (not stated in the paper; as RAMSES accrete_sink: in proportion to the cell
+!!     volume, i.e. uniform over the zone): dm_n = Mdot dt/N_zone, at most a quarter of
+!!     the cell mass per sub-step, velocity and specific energy kept; the RAMSES rate
+!!     limit (acc_mdotmax, Eddington) applies to Mdot.
+!!   The paper's time step limit (no doubling of the sink mass in one fine step) is not
+!!   applied: the quarter-cell cap per sub-step limits the removal instead.
+!! Bookkeeping as sub2_accrete: acc_m, acc_p, acc_dmbin; acc_mdot = Mdot of the formula,
+!! acc_rho = rho_k (flux scheme: volume mean of the zone), acc_c2, acc_v2 = zone means,
+!! acc_r2k = r_k^2 (flux scheme: -r_acc^2, i.e. negative marks the flux scheme).
+!! Serial (!$omp single), as sub2_accrete.
+subroutine sub2_accrete_kang25(sind, dt)
+    use sub2_commons
+    implicit none
+
+    integer, intent(in) :: sind
+    real(sub2_dp), intent(in) :: dt
+
+    integer :: n, key, nb, d, s, b, i, j, k, nz
+    integer, dimension(1:3) :: e
+    real(sub2_dp) :: gms, gmt, gam, smallr, smallp, vol, dx, racc, racc2, rho, ek, p
+    real(sub2_dp) :: mg, wc2, c2m, v2m, rson, fout, mdot, rbh, rk, w, wsum, wrho, rhok, dm, fac
+    real(sub2_dp), dimension(1:3) :: pm, face
+    logical :: lflux
+
+    !$omp single
+    associate(g => sub2_array(sind), h => sub2_array(sind)%hydro)
+    gms    = sub2_ramparam%factG*g%sink_mass
+    gam    = sub2_ramparam%gamma
+    smallr = sub2_ramparam%smallr
+    smallp = sub2_ramparam%smallc**2/gam
+    dx     = sub2_info%dx
+    vol    = dx**3
+    racc   = sub2_acc_rcells*dx
+    racc2  = racc*racc
+    g%acc_mdot = 0.0D0
+
+    if(gms > 0.0D0 .and. dt > 0.0D0 .and. sub2_nacc > 0) then
+        !! zone means: c_s^2 and v mass weighted, gas mass
+        mg = 0.0D0;  wc2 = 0.0D0;  pm = 0.0D0;  nz = 0
+        do n=1, sub2_nacc
+            key = sub2_acckey(n)
+            rho = max(h(key,1), smallr)
+            ek  = 0.5D0*sum(h(key,2:4)**2)/rho
+            p   = max((gam - 1.0D0)*(h(key,5) - ek), rho*smallp)
+            mg  = mg + rho
+            wc2 = wc2 + gam*p
+            pm  = pm + h(key,2:4)
+            nz  = nz + 1
+        end do
+        c2m  = wc2/mg
+        v2m  = sum((pm/mg)**2)
+        rson = gms/(2.0D0*c2m)
+        lflux = rson > racc
+
+        if(lflux) then
+            !! (flux) net mass flux through the faces of the zone boundary
+            fout = 0.0D0
+            do n=1, sub2_nacc
+                key = sub2_acckey(n)
+                i = sub2_key1tox(key);  j = sub2_key1toy(key);  k = sub2_key1toz(key)
+                do d=1, 3
+                    do s=-1, 1, 2
+                        e = 0;  e(d) = s
+                        nb = sub2_keynto1(i+e(1), j+e(2), k+e(3))
+                        if(sub2_dist2(nb) <= racc2) cycle
+                        fout = fout + dble(s)*0.5D0*(h(key,1+d) + h(nb,1+d))*dx*dx
+                    end do
+                end do
+            end do
+            mdot = max(-fout, 0.0D0)
+            rhok = mg/dble(nz)
+            rk   = -racc
+        else
+            !! (Bondi-Hoyle) Krumholz kernel density, M = M_sink + M_gas(zone)
+            gmt = sub2_ramparam%factG*(g%sink_mass + mg*vol)
+            rbh = gmt/(c2m + v2m)
+            rk  = min(max(rbh, 0.25D0*dx), 0.5D0*racc)
+            wsum = 0.0D0;  wrho = 0.0D0
+            do n=1, sub2_nacc
+                w    = exp(-sub2_accr2(n)/(rk*rk))
+                wsum = wsum + w
+                wrho = wrho + w*max(h(sub2_acckey(n),1), smallr)
+            end do
+            rhok = wrho/wsum
+            mdot = sub2_acc_alpha*4.0D0*acos(-1.0D0)*rhok*gmt**2/(c2m + v2m)**1.5D0
+        end if
+        if(g%acc_mdotmax >= 0.0D0) mdot = min(mdot, g%acc_mdotmax)   !! RAMSES limit (Eddington)
+
+        !! removal, uniform over the zone, binned by RAMSES cell
+        call sub2_acc_face(sub2_sinkarray(g%sink_ind)%sink_pos, face)
+        do n=1, sub2_nacc
+            key = sub2_acckey(n)
+            rho = h(key,1)
+            if(rho <= smallr) cycle
+            dm  = min(mdot*dt/dble(nz), 0.25D0*rho*vol)
+            fac = dm/(rho*vol)
+            do d=1, 3
+                g%acc_p(d) = g%acc_p(d) + fac*h(key,1+d)*vol
+            end do
+            g%acc_m = g%acc_m + dm
+            b = 1
+            if(sub2_accoff(1,n) >= face(1)) b = b + 1
+            if(sub2_accoff(2,n) >= face(2)) b = b + 2
+            if(sub2_accoff(3,n) >= face(3)) b = b + 4
+            g%acc_dmbin(b) = g%acc_dmbin(b) + dm
+            g%acc_dpbin(:,b) = g%acc_dpbin(:,b) + fac*h(key,2:4)*vol
+            h(key,1:5) = (1.0D0 - fac)*h(key,1:5)
+        end do
+
+        g%acc_mdot = mdot
+        g%acc_rho  = rhok
+        g%acc_c2   = c2m
+        g%acc_v2   = v2m
+        g%acc_r2k  = sign(rk*rk, rk)
+    end if
+    end associate
+    !$omp end single
+
+end subroutine sub2_accrete_kang25
 !################################################################
 !################################################################
 !################################################################

@@ -358,7 +358,7 @@ module sub2_commons
 
     !!----- Accretion region (sub2_init, sub2_accretion /= 'none'): interior keys within
     !!       sub2_acc_rcells cells of the grid centre and their squared distance
-    integer, parameter :: sub2_acc_none = 0, sub2_acc_bondi = 1, sub2_acc_auto = 2
+    integer, parameter :: sub2_acc_none = 0, sub2_acc_bondi = 1, sub2_acc_auto = 2, sub2_acc_kang25 = 3
     integer :: sub2_acc_mode = sub2_acc_none
     integer :: sub2_nacc = 0
     integer, dimension(:), allocatable :: sub2_acckey

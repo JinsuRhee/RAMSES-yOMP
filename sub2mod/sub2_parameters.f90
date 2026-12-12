@@ -206,6 +206,11 @@ module sub2_parameters
     !!             r_acc = min(max(r_B/2, 2 dx), sub2_acc_rcells dx): infalling, bound gas
     !!             with low angular momentum, a fraction min(1/4, dt/t_ff) per sub-step.
     !!             Needs sub2_nn >= 8.
+    !!   'kang25': Kang et al. (2025, A&A 693, A149; Sect. 2.2.2, App. A.1) on the SUB2 cells
+    !!             (sub2_accrete_kang25), accretion zone r <= r_acc = sub2_acc_rcells dx (the
+    !!             paper: 2 dx): flux scheme (net inflow through the zone boundary, Eq. 11)
+    !!             if r_sonic = G M_sink/(2 c_s^2) > r_acc, else Bondi-Hoyle (Eq. 10, no
+    !!             lambda) with the Krumholz kernel-weighted density and M_sink + M_gas(zone).
     character(len=16) ::sub2_accretion = 'none'
     real(kind(1.0D0)) ::sub2_acc_rcells = 4.0D0     ! radius of the accretion region (SUB2 cells), 1 .. sub2_nn/2
                                                      ! (auto: largest r_acc, e.g. sub2_nn/4)

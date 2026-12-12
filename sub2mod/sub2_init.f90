@@ -670,9 +670,11 @@ subroutine sub2_init_readparam()
         sub2_acc_mode = sub2_acc_bondi
     case('auto')
         sub2_acc_mode = sub2_acc_auto
+    case('kang25')
+        sub2_acc_mode = sub2_acc_kang25
     case default
         if(sub2_ramparam%myid .eq. 1) then
-            call sub2_log('sub2_accretion must be none, bondi or auto: '//trim(sub2_accretion), 'sub2_init_readparam')
+            call sub2_log('sub2_accretion must be none, bondi, auto or kang25: '//trim(sub2_accretion), 'sub2_init_readparam')
         end if
         call sub2_cleanstop()
     end select
