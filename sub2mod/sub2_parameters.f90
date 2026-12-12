@@ -215,6 +215,11 @@ module sub2_parameters
     real(kind(1.0D0)) ::sub2_acc_rcells = 4.0D0     ! radius of the accretion region (SUB2 cells), 1 .. sub2_nn/2
                                                      ! (auto: largest r_acc, e.g. sub2_nn/4)
     real(kind(1.0D0)) ::sub2_acc_alpha  = 1.0D0     ! constant boost factor alpha (> 0)
+    !! kang25, Bondi-Hoyle part: .true. divides the kernel density by alpha(r_acc/r_BH),
+    !! the isothermal Bondi density rho/rho_inf at r_acc (Krumholz et al. 2004; RAMSES
+    !! compute_accretion_rate, bondi_alpha), to estimate rho_inf. .false.: as Kang et al.
+    !! (2025), the kernel density itself.
+    logical ::sub2_acc_rhoinf = .false.
 
     !! Active mode, transport exchange with RAMSES (sub2_sync_collect, sub2_sink.f90
     !! sub2_sync_flag/sub2_sync_cells; live modes, d = 3): every fine step the transport
@@ -261,6 +266,6 @@ module sub2_parameters
         & sub2_poisson_type, sub2_poisson_tol, sub2_poisson_maxiter, sub2_poisson_every, sub2_time_integ, &
         & sub2_riemann, sub2_slope_type, &
         & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
-        & sub2_gravity, sub2_accretion, sub2_acc_rcells, sub2_acc_alpha, sub2_active, sub2_restrict, sub2_fb_rcells
+        & sub2_gravity, sub2_accretion, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells
 
 end module sub2_parameters

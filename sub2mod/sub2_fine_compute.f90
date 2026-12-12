@@ -901,7 +901,8 @@ end subroutine sub2_accrete_auto
 !!   (Bondi-Hoyle) Eq. (10) without lambda: Mdot = sub2_acc_alpha 4 pi rho_k (G M)^2/
 !!     (c_s^2 + v^2)^(3/2), M = M_sink + M_gas(zone) (App. A.1.2), rho_k the mean with
 !!     the kernel exp(-r^2/r_k^2) of Krumholz et al. (2004): r_k = r_BH = G M/(c_s^2 + v^2)
-!!     limited to [dx/4, r_acc/2]
+!!     limited to [dx/4, r_acc/2]; sub2_acc_rhoinf: rho_k/alpha(r_acc/r_BH), alpha the
+!!     isothermal Bondi density rho/rho_inf (Krumholz et al. 2004, as RAMSES bondi_alpha)
 !!   removal (not stated in the paper; as RAMSES accrete_sink: in proportion to the cell
 !!     volume, i.e. uniform over the zone): dm_n = Mdot dt/N_zone, at most a quarter of
 !!     the cell mass per sub-step, velocity and specific energy kept; the RAMSES rate
@@ -986,6 +987,7 @@ subroutine sub2_accrete_kang25(sind, dt)
                 wrho = wrho + w*max(h(sub2_acckey(n),1), smallr)
             end do
             rhok = wrho/wsum
+            if(sub2_acc_rhoinf) rhok = rhok/bondi_alpha(racc/rbh)
             mdot = sub2_acc_alpha*4.0D0*acos(-1.0D0)*rhok*gmt**2/(c2m + v2m)**1.5D0
         end if
         if(g%acc_mdotmax >= 0.0D0) mdot = min(mdot, g%acc_mdotmax)   !! RAMSES limit (Eddington)
@@ -1019,6 +1021,34 @@ subroutine sub2_accrete_kang25(sind, dt)
     end if
     end associate
     !$omp end single
+
+contains
+    !! Isothermal transonic Bondi flow (lambda = e^1.5/4) at x = r/r_BH: rho/rho_inf = y,
+    !! from u^2/2 + ln(lambda/(u x^2)) - 1/x = 0 (u = |v|/c; subsonic for x > 1/2),
+    !! bisection in ln u
+    real(sub2_dp) function bondi_alpha(xx)
+        real(sub2_dp), intent(in) :: xx
+        real(sub2_dp) :: lam, a, bb, m, fa, fm, u
+        integer :: it
+        lam = 0.25D0*exp(1.5D0)
+        if(xx > 0.5D0) then
+            a = -40.0D0;  bb = 0.0D0
+        else
+            a = 0.0D0;    bb = 20.0D0
+        end if
+        fa = 0.5D0*exp(2.0D0*a) + log(lam/(xx*xx)) - a - 1.0D0/xx
+        do it=1, 100
+            m  = 0.5D0*(a + bb)
+            fm = 0.5D0*exp(2.0D0*m) + log(lam/(xx*xx)) - m - 1.0D0/xx
+            if((fm > 0.0D0) .eqv. (fa > 0.0D0)) then
+                a = m;  fa = fm
+            else
+                bb = m
+            end if
+        end do
+        u = exp(0.5D0*(a + bb))
+        bondi_alpha = lam/(u*xx*xx)
+    end function bondi_alpha
 
 end subroutine sub2_accrete_kang25
 !################################################################
