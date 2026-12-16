@@ -19,6 +19,7 @@ subroutine condinit(x,u,dx,nn)
   use amr_commons, only: namelist_file
   use hydro_parameters
   use poisson_parameters, only: gravity_type, gravity_params
+  use t9_shu, only: t9s_on, t9_shu_init, t9_shu_cell     ! TEST ONLY: truncated Shu sphere (t9_shu.f90)
   implicit none
   integer ::nn                            ! Number of cells
   real(dp)::dx                            ! Cell size
@@ -71,6 +72,18 @@ subroutine condinit(x,u,dx,nn)
         end do
      end do
      vnorm = t9_mach*t9_cs/sqrt(0.5d0*sum(abs(amp(:,1:nmode))**2))
+  end if
+
+  !! Truncated collapsing SIS (&T9_SHU_PARAMS t9s_on): ambient + sphere excess in the host cell
+  call t9_shu_init()
+  if(t9s_on)then
+     do i=1,nn
+        xx = 0.0d0
+        xx(1:ndim) = x(i,1:ndim)
+        call t9_shu_cell(xx, dx, u(i,1:5))
+     end do
+     if(nvar > 5) u(1:nn,6:nvar) = 0.0d0
+     return
   end if
 
   call region_condinit(x,q,dx,nn)

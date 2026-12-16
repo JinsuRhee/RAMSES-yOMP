@@ -5,6 +5,7 @@ recursive subroutine amr_step(ilevel,icount)
   use hydro_commons
   use poisson_commons
   use sub2_commons, only: sub2_on, sub2_dtcap                  ! SUB2
+  use t9_shu, only: t9_shu_grid                                ! TEST ONLY (test9_ramses)
 #ifdef RT
   use rt_hydro_commons
   use SED_module
@@ -219,6 +220,7 @@ recursive subroutine amr_step(ilevel,icount)
      ! SUB2: create / remove the sink grids, after create_sink
      !-----------------------------------------------------
      if(sub2_on) call sub2_coarse()
+     if(sub2_on) call t9_shu_grid()       ! TEST ONLY (test9_ramses): truncated Shu sphere, grid IC once
      call t9_dump()                       ! TEST ONLY (test9_ramses): fields every T9_DTDUMP
      call t9_reg()                        ! TEST ONLY (test9_ramses): self-regulation diagnostics
   endif
