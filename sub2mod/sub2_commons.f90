@@ -358,8 +358,15 @@ module sub2_commons
 
     !!----- Accretion region (sub2_init, sub2_accretion /= 'none'): interior keys within
     !!       sub2_acc_rcells cells of the grid centre and their squared distance
-    integer, parameter :: sub2_acc_none = 0, sub2_acc_bondi = 1, sub2_acc_auto = 2, sub2_acc_kang25 = 3
+    integer, parameter :: sub2_acc_none = 0, sub2_acc_bondi = 1, sub2_acc_auto = 2, sub2_acc_kang25 = 3, &
+        & sub2_acc_custom = 4
     integer :: sub2_acc_mode = sub2_acc_none
+    !! custom accretion: zone (sub2_acc_radius), sample, rate and removal
+    integer, parameter :: sub2_ar_fixed = 1, sub2_ar_bondi = 2
+    integer, parameter :: sub2_as_kernel = 1, sub2_as_zone = 2, sub2_as_shell = 3
+    integer, parameter :: sub2_at_bhl = 1, sub2_at_flux = 2, sub2_at_sonic = 3
+    integer, parameter :: sub2_rm_kernel = 1, sub2_rm_uniform = 2, sub2_rm_mass = 3
+    integer :: sub2_acc_rad = 0, sub2_acc_smp = 0, sub2_acc_rt = 0, sub2_acc_rmode = 0
     integer :: sub2_nacc = 0
     integer, dimension(:), allocatable :: sub2_acckey
     real(sub2_dp), dimension(:), allocatable :: sub2_accr2

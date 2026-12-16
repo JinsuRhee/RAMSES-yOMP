@@ -211,11 +211,50 @@ module sub2_parameters
     !!             paper: 2 dx): flux scheme (net inflow through the zone boundary, Eq. 11)
     !!             if r_sonic = G M_sink/(2 c_s^2) > r_acc, else Bondi-Hoyle (Eq. 10, no
     !!             lambda) with the Krumholz kernel-weighted density and M_sink + M_gas(zone).
+    !!   'custom': built from four choices (sub2_accrete_custom; all four must be given):
+    !!             the zone (sub2_acc_radius), where the gas state is measured
+    !!             (sub2_acc_sample), the rate (sub2_acc_rate) and the removal
+    !!             (sub2_acc_removal). bondi = fixed + kernel + bhl + kernel;
+    !!             kang25 = fixed + zone + sonic + mass with sub2_acc_mgas.
+    !!   bondi, auto and kang25 are the legacy models: the four choices are ignored.
     character(len=16) ::sub2_accretion = 'none'
+    !! custom, zone of the sink: the cells r <= r_acc
+    !!   'fixed': r_acc = sub2_acc_rcells dx
+    !!   'bondi': r_acc = min(max(r_B/2, 2 dx), sub2_acc_rcells dx), r_B = G M_sink/(c^2 + v^2)
+    !!            from the state measured in the largest zone (as auto)
+    character(len=16) ::sub2_acc_radius = ''
+    !! custom, gas state rho, c^2, v (v relative to the sink) for the rate:
+    !!   'kernel': rho, v, c^2 averaged with the kernel w = exp(-r^2/r_k^2) over the zone
+    !!             (rho with w, v and c^2 with w rho), r_k = G M/(c^2 + v^2) of the
+    !!             previous sub-step in [dx/4, r_acc/2] (as bondi, RAMSES grow_bondi)
+    !!   'zone'  : v and c^2 mass weighted over the zone, rho with the kernel of
+    !!             r_k = G M/(c^2 + v^2) of this sub-step in [dx/4, r_acc/2] (as kang25,
+    !!             Krumholz et al. 2004)
+    !!   'shell' : the shell 2 dx < r <= 4 dx (rho volume mean, v and c^2 mass weighted),
+    !!             for r_B < 2 dx converted to the ambient state with the hydrostatic
+    !!             Bondi profile (as auto); needs sub2_nn >= 8
+    !!   M = M_sink, or M_sink + M_gas(zone) with sub2_acc_mgas
+    character(len=16) ::sub2_acc_sample = ''
+    !! custom, rate:
+    !!   'bhl'  : Mdot = sub2_acc_alpha 4 pi lambda rho (G M)^2/(c^2 + v^2)^(3/2), lambda = 1,
+    !!            or lambda(gamma) with sub2_acc_lambda; rho/alpha(r_acc/r_BH) with
+    !!            sub2_acc_rhoinf
+    !!   'flux' : the net mass inflow through the faces of the zone boundary (>= 0)
+    !!   'sonic': flux if r_sonic = G M_sink/(2 c^2) > r_acc, else bhl (Kang et al. 2025)
+    character(len=16) ::sub2_acc_rate = ''
+    !! custom, removal of Mdot dt from the zone cells, at most a quarter of a cell per
+    !! sub-step (velocity and specific energy kept):
+    !!   'kernel' : dm_n = Mdot dt w_n/sum w (kernel of the sample; r_acc/2 for the flux
+    !!              rate and the shell); a capped cell's excess is lost
+    !!   'uniform': dm_n = Mdot dt/N_zone (the same amount per cell); excess lost
+    !!   'mass'   : dm_n = f m_n, f = min(Mdot dt/M_zone, 1/4) (the same fraction)
+    character(len=16) ::sub2_acc_removal = ''
+    logical ::sub2_acc_lambda = .false.   ! custom bhl: times lambda(gamma) (e^1.5/4 isothermal, 1/4 for 5/3)
+    logical ::sub2_acc_mgas   = .false.   ! custom: M = M_sink + M_gas(zone) in r_BH and bhl
     real(kind(1.0D0)) ::sub2_acc_rcells = 4.0D0     ! radius of the accretion region (SUB2 cells), 1 .. sub2_nn/2
                                                      ! (auto: largest r_acc, e.g. sub2_nn/4)
     real(kind(1.0D0)) ::sub2_acc_alpha  = 1.0D0     ! constant boost factor alpha (> 0)
-    !! kang25, Bondi-Hoyle part: .true. divides the kernel density by alpha(r_acc/r_BH),
+    !! kang25 and custom bhl: .true. divides the kernel density by alpha(r_acc/r_BH),
     !! the isothermal Bondi density rho/rho_inf at r_acc (Krumholz et al. 2004; RAMSES
     !! compute_accretion_rate, bondi_alpha), to estimate rho_inf. .false.: as Kang et al.
     !! (2025), the kernel density itself.
@@ -266,6 +305,7 @@ module sub2_parameters
         & sub2_poisson_type, sub2_poisson_tol, sub2_poisson_maxiter, sub2_poisson_every, sub2_time_integ, &
         & sub2_riemann, sub2_slope_type, &
         & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
-        & sub2_gravity, sub2_accretion, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells
+        & sub2_gravity, sub2_accretion, sub2_acc_radius, sub2_acc_sample, sub2_acc_rate, sub2_acc_removal, &
+        & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells
 
 end module sub2_parameters

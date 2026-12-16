@@ -217,6 +217,7 @@ subroutine sub2_init
     sub2_nacc = 0
     raccl = sub2_acc_rcells
     if(sub2_acc_mode == sub2_acc_auto) raccl = max(sub2_acc_rcells, 4.0D0)
+    if(sub2_acc_mode == sub2_acc_custom .and. sub2_acc_smp == sub2_as_shell) raccl = max(sub2_acc_rcells, 4.0D0)
     if(sub2_acc_mode /= sub2_acc_none) then
         do key=1, sub2_info%ntot
             if(sub2_ghostidx(key) == 0 .and. sub2_dist2(key) <= (raccl*sub2_info%dx)**2) sub2_nacc = sub2_nacc + 1
@@ -672,12 +673,26 @@ subroutine sub2_init_readparam()
         sub2_acc_mode = sub2_acc_auto
     case('kang25')
         sub2_acc_mode = sub2_acc_kang25
+    case('custom')
+        sub2_acc_mode = sub2_acc_custom
     case default
         if(sub2_ramparam%myid .eq. 1) then
-            call sub2_log('sub2_accretion must be none, bondi, auto or kang25: '//trim(sub2_accretion), 'sub2_init_readparam')
+            call sub2_log('sub2_accretion must be none, bondi, auto, kang25 or custom: '//trim(sub2_accretion), &
+                & 'sub2_init_readparam')
         end if
         call sub2_cleanstop()
     end select
+    !! custom: the four choices (all required)
+    if(sub2_acc_mode == sub2_acc_custom) then
+        sub2_acc_rad = acc_opt(sub2_acc_radius, 'fixed', 'bondi', '', 'sub2_acc_radius')
+        sub2_acc_smp = acc_opt(sub2_acc_sample, 'kernel', 'zone', 'shell', 'sub2_acc_sample')
+        sub2_acc_rt  = acc_opt(sub2_acc_rate, 'bhl', 'flux', 'sonic', 'sub2_acc_rate')
+        sub2_acc_rmode = acc_opt(sub2_acc_removal, 'kernel', 'uniform', 'mass', 'sub2_acc_removal')
+        if(sub2_acc_smp == sub2_as_shell .and. sub2_nn < 8) then
+            if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_acc_sample = shell needs sub2_nn >= 8', 'sub2_init_readparam')
+            call sub2_cleanstop()
+        end if
+    end if
     if(sub2_acc_mode /= sub2_acc_none) then
         if(sub2_ndim /= 3 .or. .not. sub2_gravity) then
             if(sub2_ramparam%myid .eq. 1) then
@@ -728,5 +743,28 @@ subroutine sub2_init_readparam()
             call sub2_cleanstop()
         end if
     end if
+
+contains
+    !! index (1, 2, 3) of the value v among the options o1, o2, o3 ('' = unused); stops
+    !! for any other value
+    integer function acc_opt(v, o1, o2, o3, nm)
+        character(len=*), intent(in) :: v, o1, o2, o3, nm
+        character(len=16) :: t
+        character(len=64) :: opts
+        t = trim(adjustl(v))
+        opts = o1//', '//o2
+        if(len_trim(o3) > 0) opts = trim(opts)//', '//o3
+        acc_opt = 0
+        if(t == o1) acc_opt = 1
+        if(t == o2) acc_opt = 2
+        if(len_trim(o3) > 0 .and. t == o3) acc_opt = 3
+        if(acc_opt == 0) then
+            if(sub2_ramparam%myid .eq. 1) then
+                call sub2_log(nm//' must be '//trim(opts)//' with sub2_accretion = custom: '//trim(v), &
+                    & 'sub2_init_readparam')
+            end if
+            call sub2_cleanstop()
+        end if
+    end function acc_opt
 
 end subroutine sub2_init_readparam

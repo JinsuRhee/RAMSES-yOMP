@@ -135,6 +135,7 @@ subroutine sub2_fine_compute(sind, dt)
             if(sub2_acc_mode == sub2_acc_bondi) call sub2_accrete(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_auto)  call sub2_accrete_auto(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_kang25) call sub2_accrete_kang25(sind, dt_sub)
+            if(sub2_acc_mode == sub2_acc_custom) call sub2_accrete_custom(sind, dt_sub)
             if(sub2_fb_on) call sub2_feedback(sind, dt_sub)
             !$omp master
             call lap(sub2_lg_hydro)
@@ -159,6 +160,7 @@ subroutine sub2_fine_compute(sind, dt)
             if(sub2_acc_mode == sub2_acc_bondi) call sub2_accrete(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_auto)  call sub2_accrete_auto(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_kang25) call sub2_accrete_kang25(sind, dt_sub)
+            if(sub2_acc_mode == sub2_acc_custom) call sub2_accrete_custom(sind, dt_sub)
             if(sub2_fb_on) call sub2_feedback(sind, dt_sub)
             !$omp master
             call lap(sub2_lg_hydro)
@@ -594,10 +596,10 @@ end subroutine sub2_hydro
 !!                                                        = velocity relative to the sink)
 !!     c^2   = sum w rho c_s^2 / sum w rho               (c_s^2 = gamma P/rho)
 !!     Mdot  = sub2_acc_alpha 4 pi rho (G M)^2/(c^2 + v^2)^(3/2)
-!!   Removal: dm_n = Mdot dt w_n/sum w, at most a quarter of the cell mass (RAMSES: the
-!!   density stays above 3/4 of its value), and the cell is scaled by (1 - dm_n/m_n):
-!!   velocity and specific energy unchanged (as RAMSES accrete_sink). The removed mass
-!!   and momentum are summed in acc_m, acc_p.
+!!   Removal: sub2_acc_frac/sub2_acc_apply with the kernel weight,
+!!   dm_n = Mdot dt w_n/sum w, at most a quarter of the cell mass (RAMSES: the density
+!!   stays above 3/4 of its value); velocity and specific energy unchanged (as RAMSES
+!!   accrete_sink). The removed mass and momentum are summed in acc_m, acc_p.
 !!   Kernel width for the next sub-step (RAMSES r2k): r_k = G M/(c^2 + v^2), limited to
 !!   [dx/4, sub2_acc_rcells dx/2] (RAMSES: [dx/4, 2 dx] with ir_cloud = 4); the first
 !!   sub-step of a grid uses the upper limit.
@@ -611,11 +613,11 @@ subroutine sub2_accrete(sind, dt)
     integer, intent(in) :: sind
     real(sub2_dp), intent(in) :: dt
 
-    integer :: n, key, d, b
+    integer :: n, key, rm
     real(sub2_dp) :: gm, gam, smallr, smallp, vol, r2k, rkmax2, w, wsum, wrho, wc2, rho, ek, p
-    real(sub2_dp), dimension(1:3) :: face
-    real(sub2_dp) :: rhom, c2m, v2m, mdot, dm, fac
+    real(sub2_dp) :: rhom, c2m, v2m, mdot, dm
     real(sub2_dp), dimension(1:3) :: wm, vm
+    real(sub2_dp), dimension(1:sub2_nacc) :: frac
 
     !$omp single
     associate(g => sub2_array(sind), h => sub2_array(sind)%hydro)
@@ -649,27 +651,11 @@ subroutine sub2_accrete(sind, dt)
         mdot = sub2_acc_alpha*4.0D0*acos(-1.0D0)*rhom*gm**2/(c2m + v2m)**1.5D0
         if(g%acc_mdotmax >= 0.0D0) mdot = min(mdot, g%acc_mdotmax)   !! RAMSES limit (Eddington)
 
-        !! removal with the kernel weight; the mass is also binned by the RAMSES cell
-        !! it lies in (acc_dmbin), so that RAMSES takes it from that cell
-        call sub2_acc_face(sub2_sinkarray(g%sink_ind)%sink_pos, face)
-        do n=1, sub2_nacc
-            key = sub2_acckey(n)
-            rho = h(key,1)
-            if(rho <= smallr) cycle
-            dm  = min(mdot*dt*exp(-sub2_accr2(n)/r2k)/wsum, 0.25D0*rho*vol)
-            fac = dm/(rho*vol)
-            do d=1, 3
-                g%acc_p(d) = g%acc_p(d) + fac*h(key,1+d)*vol
-            end do
-            g%acc_m = g%acc_m + dm
-            b = 1
-            if(sub2_accoff(1,n) >= face(1)) b = b + 1
-            if(sub2_accoff(2,n) >= face(2)) b = b + 2
-            if(sub2_accoff(3,n) >= face(3)) b = b + 4
-            g%acc_dmbin(b) = g%acc_dmbin(b) + dm
-            g%acc_dpbin(:,b) = g%acc_dpbin(:,b) + fac*h(key,2:4)*vol
-            h(key,1:5) = (1.0D0 - fac)*h(key,1:5)
-        end do
+        !! removal with the kernel weight
+        frac = 0.0D0
+        rm = sub2_rm_kernel
+        call sub2_acc_frac(sind, rm, mdot*dt, huge(1.0D0), r2k, frac)
+        call sub2_acc_apply(sind, frac, dm)
 
         g%acc_mdot = mdot
         g%acc_rho  = rhom
@@ -687,6 +673,113 @@ end subroutine sub2_accrete
 !################################################################
 !################################################################
 !################################################################
+!! Removal fractions of the accretion cells for the mass mdt = Mdot dt of a rate-based
+!! model (scheme rm: sub2_rm_kernel, sub2_rm_uniform, sub2_rm_mass), added to frac(n) (fraction of cell n). Region:
+!! the cells n of sub2_acckey with r_n^2 < r2max; sums over all of them (density at
+!! least smallr), cells at smallr give nothing:
+!!   kernel : dm_n = mdt w_n/sum w, w_n = exp(-r_n^2/r2k)
+!!   uniform: dm_n = mdt/N
+!!   mass   : dm_n = f m_n, f = mdt/M
+!! at most a quarter of the cell (the excess is not taken). Called inside !$omp single.
+subroutine sub2_acc_frac(sind, rm, mdt, r2max, r2k, frac)
+    use sub2_commons
+    implicit none
+
+    integer, intent(in) :: sind, rm
+    real(sub2_dp), intent(in) :: mdt, r2max, r2k
+    real(sub2_dp), dimension(1:sub2_nacc), intent(inout) :: frac
+
+    integer :: n
+    real(sub2_dp) :: smallr, vol, rho, ws
+
+    if(mdt <= 0.0D0) return
+    associate(h => sub2_array(sind)%hydro)
+    smallr = sub2_ramparam%smallr
+    vol    = sub2_info%dx**3
+    ws = 0.0D0
+    do n=1, sub2_nacc
+        if(sub2_accr2(n) >= r2max) cycle
+        ws = ws + acc_w(n)
+    end do
+    if(ws > 0.0D0) then
+        do n=1, sub2_nacc
+            if(sub2_accr2(n) >= r2max) cycle
+            rho = h(sub2_acckey(n),1)
+            if(rho <= smallr) cycle
+            if(rm == sub2_rm_kernel .or. rm == sub2_rm_uniform) then
+                frac(n) = frac(n) + min(mdt*acc_w(n)/ws, 0.25D0*rho*vol)/(rho*vol)
+            else
+                frac(n) = frac(n) + min(mdt/(ws*vol), 0.25D0)
+            end if
+        end do
+    end if
+    end associate
+
+contains
+    real(sub2_dp) function acc_w(m)
+        integer, intent(in) :: m
+        select case(rm)
+        case(sub2_rm_kernel)
+            acc_w = exp(-sub2_accr2(m)/r2k)
+        case(sub2_rm_uniform)
+            acc_w = 1.0D0
+        case default
+            acc_w = max(sub2_array(sind)%hydro(sub2_acckey(m),1), sub2_ramparam%smallr)
+        end select
+    end function acc_w
+
+end subroutine sub2_acc_frac
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Take the fraction frac(n) of every accretion cell n (velocity and specific energy
+!! kept, as RAMSES accrete_sink): the cell is scaled by (1 - frac); mass and momentum
+!! are summed in acc_m, acc_p and binned by the RAMSES cell they lie in (acc_dmbin,
+!! acc_dpbin), so that RAMSES takes them from that cell. dmtot: the mass taken.
+!! Called inside !$omp single.
+subroutine sub2_acc_apply(sind, frac, dmtot)
+    use sub2_commons
+    implicit none
+
+    integer, intent(in) :: sind
+    real(sub2_dp), dimension(1:sub2_nacc), intent(in) :: frac
+    real(sub2_dp), intent(out) :: dmtot
+
+    integer :: n, key, b
+    real(sub2_dp) :: smallr, vol, rho, fac, dm
+    real(sub2_dp), dimension(1:3) :: face
+
+    associate(g => sub2_array(sind), h => sub2_array(sind)%hydro)
+    smallr = sub2_ramparam%smallr
+    vol    = sub2_info%dx**3
+    dmtot  = 0.0D0
+    call sub2_acc_face(sub2_sinkarray(g%sink_ind)%sink_pos, face)
+    do n=1, sub2_nacc
+        fac = frac(n)
+        if(fac <= 0.0D0) cycle
+        key = sub2_acckey(n)
+        rho = h(key,1)
+        if(rho <= smallr) cycle
+        dm  = fac*rho*vol
+        g%acc_p = g%acc_p + fac*h(key,2:4)*vol
+        g%acc_m = g%acc_m + dm
+        dmtot   = dmtot + dm
+        b = 1
+        if(sub2_accoff(1,n) >= face(1)) b = b + 1
+        if(sub2_accoff(2,n) >= face(2)) b = b + 2
+        if(sub2_accoff(3,n) >= face(3)) b = b + 4
+        g%acc_dmbin(b) = g%acc_dmbin(b) + dm
+        g%acc_dpbin(:,b) = g%acc_dpbin(:,b) + fac*h(key,2:4)*vol
+        h(key,1:5) = (1.0D0 - fac)*h(key,1:5)
+    end do
+    end associate
+
+end subroutine sub2_acc_apply
+!################################################################
+!################################################################
+!################################################################
+!################################################################
 !! Accretion onto the host sink over dt (sub2_accretion = 'auto'), once per sub-step.
 !! The regime follows q = r_B/dx (dx = SUB2 cell):
 !!   ambient state : shell 2 dx < r <= 4 dx around the sink (outside the accretion
@@ -697,8 +790,8 @@ end subroutine sub2_accrete
 !!   (a) q < 1.5, r_B not resolved: sub-grid Bondi rate
 !!         Mdot_a = sub2_acc_alpha 4 pi lambda(gamma) rho_s (G M)^2/(c_s^2 + v_s^2)^(3/2)
 !!       (lambda = 1/4 (2/(5-3 gamma))^((5-3 gamma)/(2 (gamma-1))): e^1.5/4 for
-!!       gamma -> 1, 1/4 for 5/3), taken from the cells within dx of the sink in
-!!       proportion to their mass
+!!       gamma -> 1, 1/4 for 5/3), taken from the cells within dx of the sink
+!!       in proportion to their mass
 !!   (b, c) q >= 1.5, r_B resolved or larger than the box: flow-limited sink. Inside
 !!       r_acc = min(max(r_B/2, 2 dx), sub2_acc_rcells dx) a cell gives the fraction
 !!       min(1/4, dt/t_ff), t_ff = (r^3/G M)^(1/2), if its gas falls in (v_r < 0), is
@@ -717,12 +810,12 @@ subroutine sub2_accrete_auto(sind, dt)
     integer, intent(in) :: sind
     real(sub2_dp), intent(in) :: dt
 
-    integer :: n, key, d, b, it, nsh
+    integer :: n, key, it, nsh, rm
     real(sub2_dp) :: gm, gam, smallr, smallp, vol, dx, rho, ek, p, c2, r, r2
-    real(sub2_dp) :: ms, rhos, c2s, v2s, rb, q, w, racc, lam, mdota, mcen, fa
+    real(sub2_dp) :: ms, rhos, c2s, v2s, rb, q, w, racc, lam, mdota
     real(sub2_dp) :: sy, sm, sc, tt
-    real(sub2_dp) :: vr, ebind, jj, tff, dmtot, scal, dm, fac
-    real(sub2_dp), dimension(1:3) :: face, ps, v, x
+    real(sub2_dp) :: vr, ebind, jj, tff, dmtot, scal
+    real(sub2_dp), dimension(1:3) :: ps, v, x
     real(sub2_dp), dimension(1:sub2_nacc) :: frac
 
     !$omp single
@@ -800,16 +893,9 @@ subroutine sub2_accrete_auto(sind, dt)
                 lam = 0.25D0*(2.0D0/(5.0D0 - 3.0D0*gam))**((5.0D0 - 3.0D0*gam)/(2.0D0*(gam - 1.0D0)))
             end if
             mdota = sub2_acc_alpha*4.0D0*acos(-1.0D0)*lam*rhos*gm**2/(c2s + v2s)**1.5D0
-            mcen = 0.0D0
-            do n=1, sub2_nacc
-                if(sub2_accr2(n) < dx*dx) mcen = mcen + max(h(sub2_acckey(n),1), 0.0D0)*vol
-            end do
-            if(mcen > 0.0D0) then
-                fa = (1.0D0 - w)*mdota*dt/mcen
-                do n=1, sub2_nacc
-                    if(sub2_accr2(n) < dx*dx) frac(n) = frac(n) + fa
-                end do
-            end if
+            !! removal in proportion to the mass
+            rm = sub2_rm_mass
+            call sub2_acc_frac(sind, rm, (1.0D0 - w)*mdota*dt, dx*dx, 0.25D0*dx*dx, frac)
         end if
 
         !! (b, c) flow-limited sink inside r_acc
@@ -850,28 +936,8 @@ subroutine sub2_accrete_auto(sind, dt)
         end if
 
         !! removal (velocity and specific energy kept), binned by RAMSES cell
-        call sub2_acc_face(sub2_sinkarray(g%sink_ind)%sink_pos, face)
-        dmtot = 0.0D0
-        do n=1, sub2_nacc
-            if(frac(n) <= 0.0D0) cycle
-            key = sub2_acckey(n)
-            rho = h(key,1)
-            if(rho <= smallr) cycle
-            fac = scal*frac(n)
-            dm  = fac*rho*vol
-            do d=1, 3
-                g%acc_p(d) = g%acc_p(d) + fac*h(key,1+d)*vol
-            end do
-            g%acc_m = g%acc_m + dm
-            dmtot   = dmtot + dm
-            b = 1
-            if(sub2_accoff(1,n) >= face(1)) b = b + 1
-            if(sub2_accoff(2,n) >= face(2)) b = b + 2
-            if(sub2_accoff(3,n) >= face(3)) b = b + 4
-            g%acc_dmbin(b) = g%acc_dmbin(b) + dm
-            g%acc_dpbin(:,b) = g%acc_dpbin(:,b) + fac*h(key,2:4)*vol
-            h(key,1:5) = (1.0D0 - fac)*h(key,1:5)
-        end do
+        frac = scal*frac
+        call sub2_acc_apply(sind, frac, dmtot)
 
         g%acc_mdot = dmtot/dt
         g%acc_rho  = rhos
@@ -903,10 +969,9 @@ end subroutine sub2_accrete_auto
 !!     the kernel exp(-r^2/r_k^2) of Krumholz et al. (2004): r_k = r_BH = G M/(c_s^2 + v^2)
 !!     limited to [dx/4, r_acc/2]; sub2_acc_rhoinf: rho_k/alpha(r_acc/r_BH), alpha the
 !!     isothermal Bondi density rho/rho_inf (Krumholz et al. 2004, as RAMSES bondi_alpha)
-!!   removal (not stated in the paper; as RAMSES accrete_sink: in proportion to the cell
-!!     volume, i.e. uniform over the zone): dm_n = Mdot dt/N_zone, at most a quarter of
-!!     the cell mass per sub-step, velocity and specific energy kept; the RAMSES rate
-!!     limit (acc_mdotmax, Eddington) applies to Mdot.
+!!   removal (not stated in the paper): the same fraction of every zone cell,
+!!     dm_n = f m_n, f = min(Mdot dt/M_gas(zone), 1/4) per sub-step, velocity and
+!!     specific energy kept; the RAMSES rate limit (acc_mdotmax, Eddington) applies to Mdot.
 !!   The paper's time step limit (no doubling of the sink mass in one fine step) is not
 !!   applied: the quarter-cell cap per sub-step limits the removal instead.
 !! Bookkeeping as sub2_accrete: acc_m, acc_p, acc_dmbin; acc_mdot = Mdot of the formula,
@@ -920,11 +985,13 @@ subroutine sub2_accrete_kang25(sind, dt)
     integer, intent(in) :: sind
     real(sub2_dp), intent(in) :: dt
 
-    integer :: n, key, nb, d, s, b, i, j, k, nz
+    integer :: n, key, nb, d, s, i, j, k, nz, rm
     integer, dimension(1:3) :: e
     real(sub2_dp) :: gms, gmt, gam, smallr, smallp, vol, dx, racc, racc2, rho, ek, p
-    real(sub2_dp) :: mg, wc2, c2m, v2m, rson, fout, mdot, rbh, rk, w, wsum, wrho, rhok, dm, fac
-    real(sub2_dp), dimension(1:3) :: pm, face
+    real(sub2_dp) :: mg, wc2, c2m, v2m, rson, fout, mdot, rbh, rk, w, wsum, wrho, rhok, dm
+    real(sub2_dp), dimension(1:3) :: pm
+    real(sub2_dp), dimension(1:sub2_nacc) :: frac
+    real(sub2_dp), external :: sub2_bondi_alpha
     logical :: lflux
 
     !$omp single
@@ -987,31 +1054,22 @@ subroutine sub2_accrete_kang25(sind, dt)
                 wrho = wrho + w*max(h(sub2_acckey(n),1), smallr)
             end do
             rhok = wrho/wsum
-            if(sub2_acc_rhoinf) rhok = rhok/bondi_alpha(racc/rbh)
+            if(sub2_acc_rhoinf) rhok = rhok/sub2_bondi_alpha(racc/rbh)
             mdot = sub2_acc_alpha*4.0D0*acos(-1.0D0)*rhok*gmt**2/(c2m + v2m)**1.5D0
         end if
         if(g%acc_mdotmax >= 0.0D0) mdot = min(mdot, g%acc_mdotmax)   !! RAMSES limit (Eddington)
 
-        !! removal, uniform over the zone, binned by RAMSES cell
-        call sub2_acc_face(sub2_sinkarray(g%sink_ind)%sink_pos, face)
-        do n=1, sub2_nacc
-            key = sub2_acckey(n)
-            rho = h(key,1)
-            if(rho <= smallr) cycle
-            dm  = min(mdot*dt/dble(nz), 0.25D0*rho*vol)
-            fac = dm/(rho*vol)
-            do d=1, 3
-                g%acc_p(d) = g%acc_p(d) + fac*h(key,1+d)*vol
-            end do
-            g%acc_m = g%acc_m + dm
-            b = 1
-            if(sub2_accoff(1,n) >= face(1)) b = b + 1
-            if(sub2_accoff(2,n) >= face(2)) b = b + 2
-            if(sub2_accoff(3,n) >= face(3)) b = b + 4
-            g%acc_dmbin(b) = g%acc_dmbin(b) + dm
-            g%acc_dpbin(:,b) = g%acc_dpbin(:,b) + fac*h(key,2:4)*vol
-            h(key,1:5) = (1.0D0 - fac)*h(key,1:5)
-        end do
+        !! removal: the same fraction of every zone cell (the cells that receive the
+        !! inflow give it up; equal amounts per cell let gas pile up in the central cells
+        !! once the outer ones reach the 1/4 cap)
+        frac = 0.0D0
+        rm = sub2_rm_mass
+        if(lflux) then
+            call sub2_acc_frac(sind, rm, mdot*dt, huge(1.0D0), (0.5D0*racc)**2, frac)
+        else
+            call sub2_acc_frac(sind, rm, mdot*dt, huge(1.0D0), rk*rk, frac)
+        end if
+        call sub2_acc_apply(sind, frac, dm)
 
         g%acc_mdot = mdot
         g%acc_rho  = rhok
@@ -1022,35 +1080,263 @@ subroutine sub2_accrete_kang25(sind, dt)
     end associate
     !$omp end single
 
-contains
-    !! Isothermal transonic Bondi flow (lambda = e^1.5/4) at x = r/r_BH: rho/rho_inf = y,
-    !! from u^2/2 + ln(lambda/(u x^2)) - 1/x = 0 (u = |v|/c; subsonic for x > 1/2),
-    !! bisection in ln u
-    real(sub2_dp) function bondi_alpha(xx)
-        real(sub2_dp), intent(in) :: xx
-        real(sub2_dp) :: lam, a, bb, m, fa, fm, u
-        integer :: it
-        lam = 0.25D0*exp(1.5D0)
-        if(xx > 0.5D0) then
-            a = -40.0D0;  bb = 0.0D0
-        else
-            a = 0.0D0;    bb = 20.0D0
-        end if
-        fa = 0.5D0*exp(2.0D0*a) + log(lam/(xx*xx)) - a - 1.0D0/xx
-        do it=1, 100
-            m  = 0.5D0*(a + bb)
-            fm = 0.5D0*exp(2.0D0*m) + log(lam/(xx*xx)) - m - 1.0D0/xx
-            if((fm > 0.0D0) .eqv. (fa > 0.0D0)) then
-                a = m;  fa = fm
-            else
-                bb = m
-            end if
-        end do
-        u = exp(0.5D0*(a + bb))
-        bondi_alpha = lam/(u*xx*xx)
-    end function bondi_alpha
-
 end subroutine sub2_accrete_kang25
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Isothermal transonic Bondi flow (lambda = e^1.5/4) at x = r/r_BH: rho/rho_inf = y,
+!! from u^2/2 + ln(lambda/(u x^2)) - 1/x = 0 (u = |v|/c; subsonic for x > 1/2),
+!! bisection in ln u
+real(kind(1.0D0)) function sub2_bondi_alpha(xx)
+    implicit none
+    integer, parameter :: sub2_dp = kind(1.0D0)
+    real(sub2_dp), intent(in) :: xx
+    real(sub2_dp) :: lam, a, bb, m, fa, fm, u
+    integer :: it
+    lam = 0.25D0*exp(1.5D0)
+    if(xx > 0.5D0) then
+        a = -40.0D0;  bb = 0.0D0
+    else
+        a = 0.0D0;    bb = 20.0D0
+    end if
+    fa = 0.5D0*exp(2.0D0*a) + log(lam/(xx*xx)) - a - 1.0D0/xx
+    do it=1, 100
+        m  = 0.5D0*(a + bb)
+        fm = 0.5D0*exp(2.0D0*m) + log(lam/(xx*xx)) - m - 1.0D0/xx
+        if((fm > 0.0D0) .eqv. (fa > 0.0D0)) then
+            a = m;  fa = fm
+        else
+            bb = m
+        end if
+    end do
+    u = exp(0.5D0*(a + bb))
+    sub2_bondi_alpha = lam/(u*xx*xx)
+end function sub2_bondi_alpha
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Accretion onto the host sink over dt (sub2_accretion = 'custom'), once per sub-step,
+!! from four choices (sub2_parameters):
+!!   (1) zone r <= r_acc (sub2_acc_radius): fixed sub2_acc_rcells dx, or
+!!       min(max(r_B/2, 2 dx), sub2_acc_rcells dx) with r_B from the state measured in
+!!       the largest zone with M_sink
+!!   (2) state rho, c^2, v (sub2_acc_sample): kernel (as bondi), zone (as kang25) or
+!!       shell (as auto); M = M_sink (+ M_gas(zone) with sub2_acc_mgas)
+!!   (3) rate (sub2_acc_rate): bhl (lambda, rhoinf, alpha options), flux (net inflow
+!!       through the zone faces) or sonic (flux if G M_sink/(2 c^2) > r_acc, else bhl)
+!!   (4) removal (sub2_acc_removal): kernel, uniform or mass over the zone (sub2_acc_frac)
+!! then the RAMSES rate limit (acc_mdotmax, Eddington) on Mdot. bondi = fixed + kernel +
+!! bhl + kernel; kang25 = fixed + zone + sonic + mass with sub2_acc_mgas.
+!! Bookkeeping as sub2_accrete; acc_r2k: kernel width^2 of the next sub-step (sample
+!! kernel), else r_k^2, or -r_acc^2 when the flux rate was used.
+!! Serial (!$omp single), as sub2_accrete.
+subroutine sub2_accrete_custom(sind, dt)
+    use sub2_commons
+    implicit none
+
+    integer, intent(in) :: sind
+    real(sub2_dp), intent(in) :: dt
+
+    integer :: n, key, nb, d, s, i, j, k, it
+    integer, dimension(1:3) :: e
+    real(sub2_dp) :: gms, gm, gam, smallr, smallp, vol, dx, racc, racc2, mg, rho, ek, p
+    real(sub2_dp) :: rhos, c2s, v2s, r2k, r2kn, rbh, lam, mdot, fout, dm
+    real(sub2_dp), dimension(1:sub2_nacc) :: frac
+    real(sub2_dp), external :: sub2_bondi_alpha
+    logical :: lflux
+
+    !$omp single
+    associate(g => sub2_array(sind), h => sub2_array(sind)%hydro)
+    gms    = sub2_ramparam%factG*g%sink_mass
+    gam    = sub2_ramparam%gamma
+    smallr = sub2_ramparam%smallr
+    smallp = sub2_ramparam%smallc**2/gam
+    dx     = sub2_info%dx
+    vol    = dx**3
+    g%acc_mdot = 0.0D0
+
+    if(gms > 0.0D0 .and. dt > 0.0D0 .and. sub2_nacc > 0) then
+        !! (1) zone
+        racc = sub2_acc_rcells*dx
+        if(sub2_acc_rad == sub2_ar_bondi) then
+            call measure(racc*racc, gms)
+            racc = min(max(0.5D0*gms/(c2s + v2s), 2.0D0*dx), sub2_acc_rcells*dx)
+        end if
+        racc2 = racc*racc*(1.0D0 + 1.0D-12)
+        mg = 0.0D0
+        do n=1, sub2_nacc
+            if(sub2_accr2(n) <= racc2) mg = mg + max(h(sub2_acckey(n),1), smallr)
+        end do
+        gm = gms
+        if(sub2_acc_mgas) gm = sub2_ramparam%factG*(g%sink_mass + mg*vol)
+
+        !! (2) state
+        call measure(racc2, gm)
+
+        !! (3) rate
+        lflux = sub2_acc_rt == sub2_at_flux .or. &
+            & (sub2_acc_rt == sub2_at_sonic .and. gms/(2.0D0*c2s) > racc)
+        if(lflux) then
+            fout = 0.0D0
+            do n=1, sub2_nacc
+                if(sub2_accr2(n) > racc2) cycle
+                key = sub2_acckey(n)
+                i = sub2_key1tox(key);  j = sub2_key1toy(key);  k = sub2_key1toz(key)
+                do d=1, 3
+                    do s=-1, 1, 2
+                        e = 0;  e(d) = s
+                        nb = sub2_keynto1(i+e(1), j+e(2), k+e(3))
+                        if(sub2_dist2(nb) <= racc2) cycle
+                        fout = fout + dble(s)*0.5D0*(h(key,1+d) + h(nb,1+d))*dx*dx
+                    end do
+                end do
+            end do
+            mdot = max(-fout, 0.0D0)
+        else
+            rho = rhos
+            rbh = gm/(c2s + v2s)
+            if(sub2_acc_rhoinf) rho = rho/sub2_bondi_alpha(racc/rbh)
+            lam = 1.0D0
+            if(sub2_acc_lambda) then
+                if(abs(5.0D0 - 3.0D0*gam) < 1.0D-6) then
+                    lam = 0.25D0
+                else if(gam - 1.0D0 < 1.0D-6) then
+                    lam = 0.25D0*exp(1.5D0)
+                else
+                    lam = 0.25D0*(2.0D0/(5.0D0 - 3.0D0*gam))**((5.0D0 - 3.0D0*gam)/(2.0D0*(gam - 1.0D0)))
+                end if
+            end if
+            mdot = sub2_acc_alpha*4.0D0*acos(-1.0D0)*lam*rho*gm**2/(c2s + v2s)**1.5D0
+        end if
+        if(g%acc_mdotmax >= 0.0D0) mdot = min(mdot, g%acc_mdotmax)   !! RAMSES limit (Eddington)
+
+        !! (4) removal: kernel width of the sample (r_acc/2 for the flux rate and the shell)
+        if(lflux .or. sub2_acc_smp == sub2_as_shell) r2k = 0.25D0*racc*racc
+        frac = 0.0D0
+        call sub2_acc_frac(sind, sub2_acc_rmode, mdot*dt, racc2, r2k, frac)
+        call sub2_acc_apply(sind, frac, dm)
+
+        g%acc_mdot = mdot
+        g%acc_rho  = rhos
+        g%acc_c2   = c2s
+        g%acc_v2   = v2s
+        if(sub2_acc_smp == sub2_as_kernel) then
+            g%acc_r2k = r2kn
+        else if(lflux) then
+            g%acc_r2k = -racc*racc
+        else
+            g%acc_r2k = r2k
+        end if
+    end if
+    end associate
+    !$omp end single
+
+contains
+    !! rhos, c2s, v2s of the cells with r^2 <= r2max (sample kernel, zone) or of the
+    !! shell 2 dx < r <= 4 dx (sample shell), with G M = gmm; r2k: kernel width^2 used,
+    !! r2kn: kernel width^2 of the next sub-step (sample kernel)
+    subroutine measure(r2max, gmm)
+        real(sub2_dp), intent(in) :: r2max, gmm
+        real(sub2_dp) :: w, ws, wr, wc, mz, rk, rk2max, sy, sm, sc, tt, r, rb
+        real(sub2_dp), dimension(1:3) :: wm
+        integer :: nsh
+        associate(hh => sub2_array(sind)%hydro)
+        rk2max = 0.25D0*r2max
+        select case(sub2_acc_smp)
+        case(sub2_as_kernel)
+            r2k = sub2_array(sind)%acc_r2k
+            if(r2k <= 0.0D0) r2k = rk2max
+            ws = 0.0D0;  wr = 0.0D0;  wc = 0.0D0;  wm = 0.0D0
+            do n=1, sub2_nacc
+                if(sub2_accr2(n) > r2max) cycle
+                key = sub2_acckey(n)
+                w   = exp(-sub2_accr2(n)/r2k)
+                rho = max(hh(key,1), smallr)
+                ek  = 0.5D0*sum(hh(key,2:4)**2)/rho
+                p   = max((gam - 1.0D0)*(hh(key,5) - ek), rho*smallp)
+                ws  = ws + w
+                wr  = wr + w*rho
+                wm  = wm + w*hh(key,2:4)
+                wc  = wc + w*gam*p
+            end do
+            rhos = wr/ws
+            c2s  = wc/wr
+            v2s  = sum((wm/wr)**2)
+            r2kn = min(max((gmm/(c2s + v2s))**2, (0.25D0*dx)**2), rk2max)
+        case(sub2_as_zone)
+            mz = 0.0D0;  wc = 0.0D0;  wm = 0.0D0
+            do n=1, sub2_nacc
+                if(sub2_accr2(n) > r2max) cycle
+                key = sub2_acckey(n)
+                rho = max(hh(key,1), smallr)
+                ek  = 0.5D0*sum(hh(key,2:4)**2)/rho
+                p   = max((gam - 1.0D0)*(hh(key,5) - ek), rho*smallp)
+                mz  = mz + rho
+                wc  = wc + gam*p
+                wm  = wm + hh(key,2:4)
+            end do
+            c2s = wc/mz
+            v2s = sum((wm/mz)**2)
+            rk  = min(max(gmm/(c2s + v2s), 0.25D0*dx), sqrt(rk2max))
+            r2k = rk*rk
+            ws = 0.0D0;  wr = 0.0D0
+            do n=1, sub2_nacc
+                if(sub2_accr2(n) > r2max) cycle
+                w  = exp(-sub2_accr2(n)/r2k)
+                ws = ws + w
+                wr = wr + w*max(hh(sub2_acckey(n),1), smallr)
+            end do
+            rhos = wr/ws
+        case default
+            mz = 0.0D0;  nsh = 0;  wr = 0.0D0;  wc = 0.0D0;  wm = 0.0D0
+            do n=1, sub2_nacc
+                if(sub2_accr2(n) <= 4.0D0*dx*dx .or. sub2_accr2(n) > 16.0D0*dx*dx) cycle
+                key = sub2_acckey(n)
+                rho = max(hh(key,1), smallr)
+                ek  = 0.5D0*sum(hh(key,2:4)**2)/rho
+                p   = max((gam - 1.0D0)*(hh(key,5) - ek), rho*smallp)
+                nsh = nsh + 1
+                wr  = wr + rho
+                mz  = mz + rho
+                wc  = wc + gam*p
+                wm  = wm + hh(key,2:4)
+            end do
+            rhos = wr/dble(nsh)
+            c2s  = wc/mz
+            v2s  = sum((wm/mz)**2)
+            rb   = gmm/(c2s + v2s)
+            if(rb < 2.0D0*dx) then
+                do it=1, 4
+                    sy = 0.0D0;  sm = 0.0D0;  sc = 0.0D0
+                    do n=1, sub2_nacc
+                        if(sub2_accr2(n) <= 4.0D0*dx*dx .or. sub2_accr2(n) > 16.0D0*dx*dx) cycle
+                        key = sub2_acckey(n)
+                        rho = max(hh(key,1), smallr)
+                        ek  = 0.5D0*sum(hh(key,2:4)**2)/rho
+                        p   = max((gam - 1.0D0)*(hh(key,5) - ek), rho*smallp)
+                        r   = sqrt(sub2_accr2(n))
+                        tt  = 1.0D0 + (gam - 1.0D0)*rb/r
+                        if(gam - 1.0D0 < 1.0D-6) then
+                            sy = sy + exp(rb/r)
+                        else
+                            sy = sy + tt**(1.0D0/(gam - 1.0D0))
+                        end if
+                        sm = sm + rho
+                        sc = sc + gam*p/tt
+                    end do
+                    rhos = sm/sy
+                    c2s  = sc/sm
+                    rb   = gmm/(c2s + v2s)
+                end do
+            end if
+            r2k = rk2max
+        end select
+        end associate
+    end subroutine measure
+
+end subroutine sub2_accrete_custom
 !################################################################
 !################################################################
 !################################################################
