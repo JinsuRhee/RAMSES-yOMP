@@ -263,6 +263,10 @@ subroutine sub2_init
     if(sub2_pfix_eta > 0.0D0) then
         allocate(sub2_hfe(1:sub2_info%ntot), sub2_hfu(1:sub2_info%ntot), sub2_hei(1:sub2_info%ntot))
     end if
+    if(sub2_visc_mode /= sub2_visc_none) then
+        allocate(sub2_vvel(1:sub2_info%ntot, 1:3), sub2_vmu(1:sub2_info%ntot), sub2_vfl(1:sub2_info%ntot, 1:4))
+        sub2_vvel = 0.0D0;  sub2_vmu = 0.0D0;  sub2_vfl = 0.0D0
+    end if
     if(sub2_grav_econs) then
         allocate(sub2_hfm(1:sub2_info%ntot, 1:sub2_ndim), sub2_phiold(1:sub2_info%ntot), sub2_ekick(1:sub2_info%ntot))
         sub2_hfm = 0.0D0;  sub2_phiold = 0.0D0;  sub2_ekick = 0.0D0
@@ -682,6 +686,31 @@ subroutine sub2_init_readparam()
         end if
         call sub2_cleanstop()
     end select
+    !! viscosity
+    select case(trim(adjustl(sub2_visc)))
+    case('none')
+        sub2_visc_mode = sub2_visc_none
+    case('alpha')
+        sub2_visc_mode = sub2_visc_alpham
+    case('const')
+        sub2_visc_mode = sub2_visc_const
+    case default
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_visc must be none, alpha or const: '//trim(sub2_visc), &
+            & 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end select
+    if(sub2_visc_mode /= sub2_visc_none) then
+        if(sub2_visc_alpha <= 0.0D0 .or. sub2_visc_nu < 0.0D0 .or. sub2_visc_vsup < 0.0D0 .or. sub2_visc_nmax < 1) then
+            if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_visc: needs sub2_visc_alpha > 0, sub2_visc_nu >= 0, '// &
+                & 'sub2_visc_vsup >= 0, sub2_visc_nmax >= 1', 'sub2_init_readparam')
+            call sub2_cleanstop()
+        end if
+        if((sub2_visc_mode == sub2_visc_alpham .or. sub2_visc_vsup > 0.0D0) .and. .not. sub2_gravity) then
+            if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_visc = alpha and sub2_visc_vsup > 0 need sub2_gravity', &
+                & 'sub2_init_readparam')
+            call sub2_cleanstop()
+        end if
+    end if
     !! custom: the four choices (all required)
     if(sub2_acc_mode == sub2_acc_custom) then
         sub2_acc_rad = acc_opt(sub2_acc_radius, 'fixed', 'bondi', '', 'sub2_acc_radius')

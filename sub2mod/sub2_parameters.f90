@@ -291,6 +291,27 @@ module sub2_parameters
     !! stays inside the box).
     real(kind(1.0D0)) ::sub2_fb_rcells = 0.0D0
 
+    !! Viscosity (sub2_viscosity, sub2_visc.f90; every sub-step after the hydro step): the
+    !! Navier-Stokes shear stress tau = rho nu (grad v + grad v^T - 2/3 div v I), a
+    !! stand-in for the angular momentum transport of a disc that the grid does not
+    !! resolve (MRI turbulence, gravitational torques).
+    !!   'none'  : off
+    !!   'alpha' : nu = sub2_visc_alpha c_s^2/Omega (Shakura & Sunyaev, H = c_s/Omega),
+    !!             Omega^2 = max(-g.r_hat, 0)/r from the grid potential (needs sub2_gravity)
+    !!   'const' : nu = sub2_visc_nu (code units; tests)
+    !! sub2_visc_vsup > 0: only in cells with |v_t|/v_circ > sub2_visc_vsup (rotationally
+    !! supported gas; v_t the velocity perpendicular to r, v_circ = sqrt(r |g.r_hat|)).
+    !! Explicit, sub-cycled inside each hydro sub-step: n = ceil(dt/dt_visc) steps,
+    !! dt_visc = 0.15 dx^2/(d nu_max); at most sub2_visc_nmax, beyond which nu is capped
+    !! at the stable value (counted in the fine log). No viscous flux through the grid
+    !! boundary (except 'periodic'), so the grid conserves mass, momentum and energy and
+    !! the exchange with RAMSES is unchanged.
+    character(len=8) ::sub2_visc = 'none'
+    real(kind(1.0D0)) ::sub2_visc_alpha = 0.1D0     ! alpha (> 0)
+    real(kind(1.0D0)) ::sub2_visc_nu    = 0.0D0     ! const: kinematic viscosity (>= 0)
+    real(kind(1.0D0)) ::sub2_visc_vsup  = 0.0D0     ! 0: everywhere
+    integer ::sub2_visc_nmax = 10                   ! viscous steps per hydro sub-step (>= 1)
+
     !! Root of the restart outputs: files are read from
     !!   <sub2_restart_dir>output_XXXXX/[group_YYYYY/]   (RAMSES layout)
     !! '' = working directory, as RAMSES. Must end with '/' when not empty.
@@ -306,6 +327,7 @@ module sub2_parameters
         & sub2_riemann, sub2_slope_type, &
         & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
         & sub2_gravity, sub2_accretion, sub2_acc_radius, sub2_acc_sample, sub2_acc_rate, sub2_acc_removal, &
-        & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells
+        & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, &
+        & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax
 
 end module sub2_parameters

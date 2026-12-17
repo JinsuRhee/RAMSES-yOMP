@@ -367,6 +367,16 @@ module sub2_commons
     integer, parameter :: sub2_at_bhl = 1, sub2_at_flux = 2, sub2_at_sonic = 3
     integer, parameter :: sub2_rm_kernel = 1, sub2_rm_uniform = 2, sub2_rm_mass = 3
     integer :: sub2_acc_rad = 0, sub2_acc_smp = 0, sub2_acc_rt = 0, sub2_acc_rmode = 0
+
+    !!----- Viscosity (sub2_visc.f90): mode, work space (1:ntot) and the statistics of
+    !!       the last call (viscous steps, capped cells, largest nu before the cap)
+    integer, parameter :: sub2_visc_none = 0, sub2_visc_alpham = 1, sub2_visc_const = 2
+    integer :: sub2_visc_mode = sub2_visc_none
+    real(sub2_dp), dimension(:,:), allocatable :: sub2_vvel     !! (1:ntot, 1:3) velocity
+    real(sub2_dp), dimension(:), allocatable :: sub2_vmu        !! (1:ntot) rho nu
+    real(sub2_dp), dimension(:,:), allocatable :: sub2_vfl      !! (1:ntot, 1:4) face flux (momentum, energy)
+    real(sub2_dp) :: sub2_visc_numax = 0.0D0
+    integer :: sub2_visc_ncap = 0, sub2_visc_nstep = 0
     integer :: sub2_nacc = 0
     integer, dimension(:), allocatable :: sub2_acckey
     real(sub2_dp), dimension(:), allocatable :: sub2_accr2
