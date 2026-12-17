@@ -9,11 +9,13 @@
 !!   Navier-Stokes shear stress (no bulk viscosity), d = sub2_ndim:
 !!     tau_ij = mu (d_i v_j + d_j v_i - 2/3 delta_ij div v),   mu = rho nu
 !!     d(rho v_j)/dt = d_i tau_ij,   dE/dt = d_i (tau_ij v_j)   (viscous heating included)
-!!   nu: 'const' sub2_visc_nu; 'alpha' sub2_visc_alpha c_s^2/Omega with
+!!   nu: 'const' sub2_visc_nu; 'alpha' sub2_visc_alpha c_s H, H = min(c_s/Omega, r)
+!!   (the scale height does not exceed r: no blow-up where the gravity is weak), with
 !!   Omega^2 = max(-g.r_hat, 0)/r, g = -grad phi (central difference of the grid
 !!   potential, as sub2_kick), r from the grid centre (the sink); nu = 0 where the
 !!   gravity points outward. sub2_visc_vsup > 0: nu = 0 where |v_t| <= sub2_visc_vsup
-!!   v_circ (v_t perpendicular to r, v_circ^2 = r max(-g.r_hat, 0)).
+!!   v_circ (v_t perpendicular to r, v_circ^2 = r max(-g.r_hat, 0)) and, for 'alpha',
+!!   where c_s >= v_circ (pressure-supported gas, e.g. a hot atmosphere, is no disk).
 !!
 !!   Discretisation (conservative, second order): fluxes on the faces of the interior
 !!   cells, F_j = -tau_dj (momentum), F_E = -tau_dj v_j (energy), with
@@ -101,12 +103,15 @@ subroutine sub2_viscosity(sind, dt)
                         p   = max((gam - 1.0D0)*(h(key,ie) - ek), rho*smallp)
                         cs2 = gam*p/rho
                         nu  = 0.0D0
-                        if(gr > 0.0D0) nu = sub2_visc_alpha*cs2/sqrt(gr/r)
+                        if(gr > 0.0D0) nu = sub2_visc_alpha*sqrt(cs2)*min(sqrt(cs2*r/gr), r)
                     end if
                     if(sub2_visc_vsup > 0.0D0) then
                         vt2 = sum(v**2) - (sum(v*x)/r)**2
                         vc2 = r*gr
                         if(vt2 <= sub2_visc_vsup**2*vc2) nu = 0.0D0
+                        if(sub2_visc_mode == sub2_visc_alpham) then
+                            if(cs2 >= vc2) nu = 0.0D0                    !! pressure supported
+                        end if
                     end if
                 end if
                 mu(key) = nu

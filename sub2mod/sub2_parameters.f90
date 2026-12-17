@@ -296,11 +296,12 @@ module sub2_parameters
     !! stand-in for the angular momentum transport of a disc that the grid does not
     !! resolve (MRI turbulence, gravitational torques).
     !!   'none'  : off
-    !!   'alpha' : nu = sub2_visc_alpha c_s^2/Omega (Shakura & Sunyaev, H = c_s/Omega),
+    !!   'alpha' : nu = sub2_visc_alpha c_s H, H = min(c_s/Omega, r) (Shakura & Sunyaev),
     !!             Omega^2 = max(-g.r_hat, 0)/r from the grid potential (needs sub2_gravity)
     !!   'const' : nu = sub2_visc_nu (code units; tests)
     !! sub2_visc_vsup > 0: only in cells with |v_t|/v_circ > sub2_visc_vsup (rotationally
-    !! supported gas; v_t the velocity perpendicular to r, v_circ = sqrt(r |g.r_hat|)).
+    !! supported gas; v_t the velocity perpendicular to r, v_circ = sqrt(r |g.r_hat|));
+    !! with 'alpha' also not where c_s >= v_circ (pressure supported).
     !! Explicit, sub-cycled inside each hydro sub-step: n = ceil(dt/dt_visc) steps,
     !! dt_visc = 0.15 dx^2/(d nu_max); at most sub2_visc_nmax, beyond which nu is capped
     !! at the stable value (counted in the fine log). No viscous flux through the grid
