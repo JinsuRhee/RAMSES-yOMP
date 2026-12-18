@@ -758,9 +758,10 @@ subroutine sub2_log_write(label, a, dt)
             & '   per grid and fine step: avg', nsub/max(ngrid, 1.0D0), '  min', nint(nsmin), '  max', nint(nsmax)
         write(*,'(a,i10,a,f8.1,a,i7)') '   poisson  : solves', nint(nsol), &
             & '   iter/solve: avg', nit/max(nsol, 1.0D0), '  max', nint(nitmax)
-        write(*,'(a,7(a,es9.2),a,i6,a,f6.2,a)') '   time [s] :', &
+        write(*,'(a,8(a,es9.2),a,i6,a,f6.2,a)') '   time [s] :', &
             & ' boundary', all(sub2_lg_bnd, islow), '  poisson', all(sub2_lg_pois, islow), &
             & '  kick', all(sub2_lg_kick, islow), '  hydro', all(sub2_lg_hydro, islow), &
+            & '  visc', all(sub2_lg_visc, islow), &
             & '  courant', all(sub2_lg_cfl, islow), '  update', all(sub2_lg_upd, islow), &
             & '  total', all(sub2_lg_tot, islow), &
             & '   (slowest rank', islow, ', imbalance', all(sub2_lg_tot, islow)/max(tmean, tiny(1.0D0)), ')'

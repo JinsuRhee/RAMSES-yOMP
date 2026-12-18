@@ -315,7 +315,7 @@ module sub2_commons
     integer       :: sub2_pois_imax  = 0
 
     !!----- Run log (sub2_fine, sub2_coarse; written by sub2_log_write), per rank
-    !!   times [s]  : boundary, poisson, kick, hydro, courant (+ courant_ghost),
+    !!   times [s]  : boundary, poisson, kick, hydro (+ accretion, feedback), viscosity, courant (+ courant_ghost),
     !!                update (stage A of sub2_fine), total (sub2_fine)
     !!   counters   : fine steps, grids (summed over fine steps), sub-steps (sum, min,
     !!                max per grid and fine step), Poisson solves, iterations (sum, max)
@@ -324,7 +324,7 @@ module sub2_commons
     integer, parameter :: sub2_lg_bnd = 1, sub2_lg_pois = 2, sub2_lg_kick = 3, sub2_lg_hydro = 4, &
         & sub2_lg_cfl = 5, sub2_lg_upd = 6, sub2_lg_tot = 7, sub2_lg_nfine = 8, sub2_lg_ngrid = 9, &
         & sub2_lg_nsub = 10, sub2_lg_nsubmin = 11, sub2_lg_nsubmax = 12, sub2_lg_psolve = 13, &
-        & sub2_lg_piter = 14, sub2_lg_pimax = 15, sub2_nlg = 15
+        & sub2_lg_piter = 14, sub2_lg_pimax = 15, sub2_lg_visc = 16, sub2_nlg = 16
     real(sub2_dp), dimension(1:sub2_nlg) :: sub2_lgstep = 0.0D0, sub2_lgfine = 0.0D0, sub2_lgcoarse = 0.0D0
     integer :: sub2_nfine = 0                   !! fine steps since the start of the run
 

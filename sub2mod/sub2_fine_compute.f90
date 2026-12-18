@@ -132,7 +132,15 @@ subroutine sub2_fine_compute(sind, dt)
             call lap(sub2_lg_bnd)
             !$omp end master
             call sub2_hydro(sind, dt_sub)
-            if(sub2_visc_mode /= sub2_visc_none) call sub2_viscosity(sind, dt_sub)
+            if(sub2_visc_mode /= sub2_visc_none) then
+                !$omp master
+                call lap(sub2_lg_hydro)
+                !$omp end master
+                call sub2_viscosity(sind, dt_sub)
+                !$omp master
+                call lap(sub2_lg_visc)
+                !$omp end master
+            end if
             if(sub2_acc_mode == sub2_acc_bondi) call sub2_accrete(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_auto)  call sub2_accrete_auto(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_kang25) call sub2_accrete_kang25(sind, dt_sub)
@@ -156,7 +164,15 @@ subroutine sub2_fine_compute(sind, dt)
             call lap(sub2_lg_bnd)
             !$omp end master
             call sub2_hydro(sind, dt_sub)
-            if(sub2_visc_mode /= sub2_visc_none) call sub2_viscosity(sind, dt_sub)
+            if(sub2_visc_mode /= sub2_visc_none) then
+                !$omp master
+                call lap(sub2_lg_hydro)
+                !$omp end master
+                call sub2_viscosity(sind, dt_sub)
+                !$omp master
+                call lap(sub2_lg_visc)
+                !$omp end master
+            end if
             !! accretion of the drifted state, before the Poisson solve (the potential
             !! and the second half kick see the gas that is left)
             if(sub2_acc_mode == sub2_acc_bondi) call sub2_accrete(sind, dt_sub)
