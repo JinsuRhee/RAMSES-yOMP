@@ -6243,6 +6243,13 @@ subroutine AGN_blast(xAGN,vAGN,dMsmbh_AGN,dMBH_AGN,dMEd_AGN,mAGN,dAGNcell,passiv
                                    u= j_x*uBlast(iAGN)
                                    v= j_y*uBlast(iAGN)
                                    w= j_z*uBlast(iAGN)
+                                else
+                                   ! cell in the jet mid-plane (e.g. the BH cell itself when the BH
+                                   ! sits on a cell centre): no jet direction, no kick. Without this
+                                   ! the OMP-private u,v,w kept a stale/undefined value (NaN with OMP)
+                                   u=0d0
+                                   v=0d0
+                                   w=0d0
                                 endif
 
                                 ekk=0d0
