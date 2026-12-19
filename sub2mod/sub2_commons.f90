@@ -415,6 +415,7 @@ module sub2_commons
     !!       grid centre (the jet cylinder |z|, R <= r_fb fits in that sphere)
     logical :: sub2_fb_on = .false.
     real(sub2_dp) :: sub2_fbr = 0.0D0
+    real(sub2_dp) :: sub2_jetr = 0.0D0      !! jet cylinder radius (code unit), <= sub2_fbr
     integer :: sub2_nfb = 0
     integer, dimension(:), allocatable :: sub2_fbkey
     real(sub2_dp), dimension(:,:), allocatable :: sub2_fboff

@@ -286,10 +286,13 @@ module sub2_parameters
     !! mloadAGN, jetfrac, spin_bh, mad_jet); RAMSES skips these sinks in AGN_feedback.
     !!   thermal (Mdot/Mdot_Edd >= X_floor): energy per mass in the sphere r <= r_fb
     !!   jet (< X_floor): bipolar jet along the spin (or gas angular momentum) in the
-    !!     cylinder |z| <= r_fb, R <= r_fb, Gaussian in R, mass loaded from r <= 2 dx
+    !!     cylinder |z| <= r_fb, R <= r_jet, Gaussian in R of width r_jet, mass loaded from r <= r_fb
     !! r_fb = sub2_fb_rcells dx; 0: max(sub2_nn/8, sub2_acc_rcells + 2). At most sub2_nn/(2 sqrt 2) (the cylinder
     !! stays inside the box).
     real(kind(1.0D0)) ::sub2_fb_rcells = 0.0D0
+    !! r_jet = sub2_jet_rcells dx: radius of the jet cylinder; 0: r_fb (a cylinder as wide as it is high,
+    !! which spreads the jet heat almost isotropically). In [1, sub2_fb_rcells].
+    real(kind(1.0D0)) ::sub2_jet_rcells = 0.0D0
 
     !! Viscosity (sub2_viscosity, sub2_visc.f90; every sub-step after the hydro step): the
     !! Navier-Stokes shear stress tau = rho nu (grad v + grad v^T - 2/3 div v I), a
@@ -328,7 +331,7 @@ module sub2_parameters
         & sub2_riemann, sub2_slope_type, &
         & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
         & sub2_gravity, sub2_accretion, sub2_acc_radius, sub2_acc_sample, sub2_acc_rate, sub2_acc_removal, &
-        & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, &
+        & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, sub2_jet_rcells, &
         & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax
 
 end module sub2_parameters

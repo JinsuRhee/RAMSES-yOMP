@@ -1533,9 +1533,9 @@ contains
         do n=1, sub2_nfb
             xo = sub2_fboff(:,n)
             dz = sum(xo*jh);  rr2 = sum(xo**2) - dz*dz
-            if(abs(dz) > sub2_fbr .or. rr2 > sub2_fbr**2) cycle
+            if(abs(dz) > sub2_fbr .or. rr2 > sub2_jetr**2) cycle
             rho  = max(sub2_array(sind)%hydro(sub2_fbkey(n),1), smallr)
-            norm = norm + rho*exp(-0.5D0*rr2/sub2_fbr**2)*vol
+            norm = norm + rho*exp(-0.5D0*rr2/sub2_jetr**2)*vol
             mcyl = mcyl + rho*vol
         end do
         !! mass loading from the gas of the sphere r <= r_fb (the RAMSES sink cell is the
@@ -1571,9 +1571,9 @@ contains
         do n=1, sub2_nfb
             xo = sub2_fboff(:,n)
             dz = sum(xo*jh);  rr2 = sum(xo**2) - dz*dz
-            if(abs(dz) > sub2_fbr .or. rr2 > sub2_fbr**2) cycle
+            if(abs(dz) > sub2_fbr .or. rr2 > sub2_jetr**2) cycle
             key = sub2_fbkey(n)
-            psy = exp(-0.5D0*rr2/sub2_fbr**2)
+            psy = exp(-0.5D0*rr2/sub2_jetr**2)
             u   = vs
             if(dz > 0.0D0) u = u + ub*jh
             if(dz < 0.0D0) u = u - ub*jh
@@ -1637,7 +1637,8 @@ subroutine sub2_dtcap_update()
 
     integer :: i, k, n, key, it
     real(sub2_dp) :: dtl, dtc, cdx, wnow, gam, vol, mfb, efb, rho, eint, emax, mdp, xp, eps, qh
-    real(sub2_dp) :: tlo, thi, tm, ujet, medd, qk, q0, mdef
+    real(sub2_dp) :: tlo, thi, tm, ujet, medd, qk, q0, mdef, jt, dz, rr2, psy
+    real(sub2_dp), dimension(1:3) :: jh
 #ifndef WITHOUTMPI
     integer :: info
     real(sub2_dp) :: dtg
@@ -1677,6 +1678,24 @@ subroutine sub2_dtcap_update()
                     mfb  = mfb + rho*vol
                     efb  = efb + eint*vol
                 end do
+                !! jet narrower than r_fb (sub2_jet_rcells): the jet heat goes to the cylinder
+                !! R <= r_jet with the weight exp(-R^2/2 r_jet^2) (sub2_feedback, jet), so the
+                !! heating per mass on the axis is that of this weighted mass
+                jt = sqrt(sum(sub2_sinkarray(k)%jaxis**2))
+                if(sub2_jetr < sub2_fbr .and. xp < sub2_ramparam%x_floor .and. jt > 0.0D0) then
+                    jh  = sub2_sinkarray(k)%jaxis/jt
+                    mfb = 0.0D0;  efb = 0.0D0
+                    do n=1, sub2_nfb
+                        dz  = sum(sub2_fboff(:,n)*jh);  rr2 = sum(sub2_fboff(:,n)**2) - dz*dz
+                        if(abs(dz) > sub2_fbr .or. rr2 > sub2_jetr**2) cycle
+                        key  = sub2_fbkey(n)
+                        rho  = max(h(key,1), sub2_ramparam%smallr)
+                        eint = max(h(key,5) - 0.5D0*sum(h(key,2:4)**2)/rho, 0.0D0)
+                        psy  = exp(-0.5D0*rr2/sub2_jetr**2)
+                        mfb  = mfb + rho*psy*vol
+                        efb  = efb + eint*psy*vol
+                    end do
+                end if
                 end associate
                 if(mfb > 0.0D0) then
                     efb  = efb/mfb

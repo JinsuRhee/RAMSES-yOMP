@@ -240,6 +240,8 @@ subroutine sub2_init
     !!       (thermal sphere r <= r_fb and jet cylinder |z|, R <= r_fb, any axis)
     sub2_nfb = 0
     sub2_fbr = sub2_fb_rcells*sub2_info%dx
+    sub2_jetr = sub2_fbr
+    if(sub2_jet_rcells > 0.0D0) sub2_jetr = sub2_jet_rcells*sub2_info%dx
     if(sub2_fb_on) then
         do key=1, sub2_info%ntot
             if(sub2_ghostidx(key) == 0 .and. sub2_dist2(key) <= 2.0D0*sub2_fbr**2) sub2_nfb = sub2_nfb + 1
@@ -768,6 +770,12 @@ subroutine sub2_init_readparam()
         if(sub2_fb_rcells < 1.0D0 .or. sub2_fb_rcells > 0.5D0*dble(sub2_nn)/sqrt(2.0D0)) then
             if(sub2_ramparam%myid .eq. 1) then
                 call sub2_log('sub2_fb_rcells must be in [1, sub2_nn/(2 sqrt 2)]', 'sub2_init_readparam')
+            end if
+            call sub2_cleanstop()
+        end if
+        if(sub2_jet_rcells /= 0.0D0 .and. (sub2_jet_rcells < 1.0D0 .or. sub2_jet_rcells > sub2_fb_rcells)) then
+            if(sub2_ramparam%myid .eq. 1) then
+                call sub2_log('sub2_jet_rcells must be 0 (= sub2_fb_rcells) or in [1, sub2_fb_rcells]', 'sub2_init_readparam')
             end if
             call sub2_cleanstop()
         end if
