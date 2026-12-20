@@ -313,10 +313,16 @@ module sub2_parameters
     !!                      angular momentum jsink, as AGN_blast), 'spin' (bhspin), 'gas'
     !!                      (jsink), 'fixed' (sub2_agn_jvec)
     !!   sub2_agn_jvec    : axis for sub2_agn_jaxis = 'fixed' (normalised, non-zero)
+    !!   sub2_agn_msrc    : where the jet mass loading is taken from, within r <= r_fb:
+    !!                      'sphere' uniformly (fraction m_l/M(r_fb) of every cell; default),
+    !!                      'jet' mostly near the jet (entrainment): cell weight g = 1 for
+    !!                      R <= r_jet, exp(-(R - r_jet)^2/(2 r_jet^2)) beyond (R: distance
+    !!                      from the axis); cell n gives m_l g_n/sum(m g), at most 0.25 g_n of
+    !!                      its mass. The SUB2 RAMSES AGN_blast takes it from the sink cell.
     real(kind(1.0D0)) ::sub2_agn_xfloor = -1.0D0, sub2_agn_eff_t = -1.0D0, sub2_agn_eff_k = -1.0D0
     real(kind(1.0D0)) ::sub2_agn_tagn = -1.0D0, sub2_agn_t2max = -1.0D0, sub2_agn_fek = -1.0D0
     real(kind(1.0D0)) ::sub2_agn_mload = -1.0D0, sub2_agn_jetfrac = -1.0D0, sub2_agn_eps = -1.0D0
-    character(len=16) ::sub2_agn_mad = 'inherit', sub2_agn_jaxis = 'inherit'
+    character(len=16) ::sub2_agn_mad = 'inherit', sub2_agn_jaxis = 'inherit', sub2_agn_msrc = 'sphere'
     real(kind(1.0D0)), dimension(1:3) ::sub2_agn_jvec = (/0.0D0, 0.0D0, 1.0D0/)
 
     !! Viscosity (sub2_viscosity, sub2_visc.f90; every sub-step after the hydro step): the
@@ -358,7 +364,7 @@ module sub2_parameters
         & sub2_gravity, sub2_accretion, sub2_acc_radius, sub2_acc_sample, sub2_acc_rate, sub2_acc_removal, &
         & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, sub2_jet_rcells, &
         & sub2_agn_xfloor, sub2_agn_eff_t, sub2_agn_eff_k, sub2_agn_tagn, sub2_agn_t2max, sub2_agn_fek, &
-        & sub2_agn_mload, sub2_agn_jetfrac, sub2_agn_eps, sub2_agn_mad, sub2_agn_jaxis, sub2_agn_jvec, &
+        & sub2_agn_mload, sub2_agn_jetfrac, sub2_agn_eps, sub2_agn_mad, sub2_agn_jaxis, sub2_agn_jvec, sub2_agn_msrc, &
         & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax
 
 end module sub2_parameters

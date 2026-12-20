@@ -788,6 +788,12 @@ subroutine sub2_init_readparam()
     case default
         call agn_stop('sub2_agn_jaxis must be inherit, spin, gas or fixed')
     end select
+    select case(trim(adjustl(sub2_agn_msrc)))
+    case('sphere');   sub2_agn%msrc = 0
+    case('jet');      sub2_agn%msrc = 1
+    case default
+        call agn_stop('sub2_agn_msrc must be sphere or jet')
+    end select
     if(sub2_agn%jaxis == 3) then
         if(sum(sub2_agn_jvec**2) <= 0.0D0) call agn_stop('sub2_agn_jvec must be non-zero')
         sub2_agn%jvec = sub2_agn_jvec/sqrt(sum(sub2_agn_jvec**2))
@@ -800,6 +806,7 @@ subroutine sub2_init_readparam()
         write(*,'(A,1P,4(A,E10.3),A,L2,2A)') ' SUB2 AGN:', ' T2maxAGN =', sub2_agn%t2max_k, '  f_ek =', sub2_agn%f_ek, &
             & '  mload =', sub2_agn%mload, '  jetfrac =', sub2_agn%jetfrac, '  mad =', sub2_agn%mad_jet, &
             & '  jaxis = ', trim(adjustl(sub2_agn_jaxis))
+        write(*,'(2A)') ' SUB2 AGN: jet mass loading from ', trim(adjustl(sub2_agn_msrc))
         if(sub2_agn%eps > 0.0D0) write(*,'(A,1P,E10.3)') ' SUB2 AGN: eps_r (fixed) =', sub2_agn%eps
     end if
     !! default: N/8, but at least 2 cells beyond the accretion region (heating inside it

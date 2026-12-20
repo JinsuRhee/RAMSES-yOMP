@@ -1397,7 +1397,7 @@ subroutine sub2_feedback(sind, dt)
 
     integer :: k, n
     real(sub2_dp) :: dm, dmbh, x, eps, c2l, gam, smallr, vol, dx, mfb, e, tb, ej, mtot
-    real(sub2_dp), dimension(1:3) :: face
+    real(sub2_dp), dimension(1:3) :: face, jhl        !! jhl: jet axis for gload
     logical :: saved
 
     !$omp single
@@ -1527,6 +1527,7 @@ contains
             return
         end if
         jh = sub2_sinkarray(k)%jaxis/jt
+        jhl = jh
         vs = sub2_sinkarray(k)%sink_vel - sub2_array(sind)%vframe        !! sink velocity in the grid frame
         !! cylinder weights (mass)
         norm = 0.0D0;  mcyl = 0.0D0
@@ -1541,22 +1542,25 @@ contains
         !! mass loading from the gas of the sphere r <= r_fb (the RAMSES sink cell is the
         !! whole grid; the gas within a few dx is mostly removed by the accretion, and a
         !! small reservoir would cap the loading and raise u_jet)
+        !! (sub2_agn_msrc = 'jet': weighted to the cells near the jet, g = 1 for R <= r_jet,
+        !! Gaussian in R - r_jet beyond; mc is then the weighted mass)
         rc2 = sub2_fbr**2
         mc = 0.0D0
         do n=1, sub2_nfb
-            if(sum(sub2_fboff(:,n)**2) <= rc2) mc = mc + max(sub2_array(sind)%hydro(sub2_fbkey(n),1), 0.0D0)*vol
+            if(sum(sub2_fboff(:,n)**2) <= rc2) mc = mc + max(sub2_array(sind)%hydro(sub2_fbkey(n),1), 0.0D0)*vol*gload(n)
         end do
         ml = min(sub2_agn%mload*mbh, 0.25D0*mc)
         if(ml <= 0.0D0 .or. norm <= 0.0D0) then
             call thermal(e)
             return
         end if
-        f = ml/mc
         do n=1, sub2_nfb
             if(sum(sub2_fboff(:,n)**2) > rc2) cycle
             key = sub2_fbkey(n)
             rho = sub2_array(sind)%hydro(key,1)
             if(rho <= 0.0D0) cycle
+            f   = ml/mc*gload(n)
+            if(f <= 0.0D0) cycle
             u0  = sub2_array(sind)%hydro(key,1:5)
             ek  = 0.5D0*sum(u0(2:4)**2)/rho
             eint = u0(5) - ek
@@ -1596,6 +1600,18 @@ contains
             sub2_array(sind)%fb_e = sub2_array(sind)%fb_e + (sub2_array(sind)%hydro(key,5) - u0(5))*vol
         end do
     end subroutine jet
+
+    !! weight of offset n in the jet mass loading (sub2_agn_msrc): 1 ('sphere'), or by the
+    !! distance R from the jet axis jh ('jet')
+    real(sub2_dp) function gload(n)
+        integer, intent(in) :: n
+        real(sub2_dp) :: dzl, rl
+        gload = 1.0D0
+        if(sub2_agn%msrc /= 1) return
+        dzl = sum(sub2_fboff(:,n)*jhl)
+        rl  = sqrt(max(sum(sub2_fboff(:,n)**2) - dzl*dzl, 0.0D0))
+        if(rl > sub2_jetr) gload = exp(-0.5D0*((rl - sub2_jetr)/sub2_jetr)**2)
+    end function gload
 end subroutine sub2_feedback
 !################################################################
 !################################################################

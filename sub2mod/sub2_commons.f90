@@ -218,6 +218,7 @@ module sub2_commons
         real(sub2_dp) :: eps = -1.0D0                   !! radiative efficiency; <= 0: RAMSES (eps_sink or 0.1)
         logical :: mad_jet = .false.
         integer :: jaxis = 0                            !! 0 as RAMSES, 1 bhspin, 2 jsink, 3 jvec
+        integer :: msrc = 0                             !! jet mass loading: 0 r_fb sphere, 1 near the jet
         real(sub2_dp), dimension(1:3) :: jvec = (/0.0D0, 0.0D0, 1.0D0/)
     end type sub2_agntype
     type(sub2_agntype) :: sub2_agn
