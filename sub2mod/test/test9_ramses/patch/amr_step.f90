@@ -219,6 +219,7 @@ recursive subroutine amr_step(ilevel,icount)
      !-----------------------------------------------------
      ! SUB2: create / remove the sink grids, after create_sink
      !-----------------------------------------------------
+     call t9_spin0()                      ! TEST ONLY (test9_ramses): T9_SPIN0 initial BH spin along z
      if(sub2_on) call sub2_coarse()
      if(sub2_on) call t9_shu_grid()       ! TEST ONLY (test9_ramses): truncated Shu sphere, grid IC once
      call t9_dump()                       ! TEST ONLY (test9_ramses): fields every T9_DTDUMP

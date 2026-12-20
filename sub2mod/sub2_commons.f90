@@ -207,6 +207,21 @@ module sub2_commons
 
     type(sub2_ramsestype) :: sub2_ramparam
 
+    !!----- AGN feedback parameters the grids use (sub2_agn_* of the namelist, or the
+    !!      RAMSES value when left at the default; set in sub2_init_readparam, t2max with aexp
+    !!      in sub2_updateunits)
+    type sub2_agntype
+        real(sub2_dp) :: x_floor = 0.0D0, eagn_t = 0.0D0, eagn_k = 0.0D0, tagn = 0.0D0
+        real(sub2_dp) :: t2max_k = 0.0D0                !! temperature cap [K] (without aexp)
+        real(sub2_dp) :: t2max = 0.0D0                  !! t2max_k aexp
+        real(sub2_dp) :: f_ek = 0.0D0, mload = 0.0D0, jetfrac = 0.0D0
+        real(sub2_dp) :: eps = -1.0D0                   !! radiative efficiency; <= 0: RAMSES (eps_sink or 0.1)
+        logical :: mad_jet = .false.
+        integer :: jaxis = 0                            !! 0 as RAMSES, 1 bhspin, 2 jsink, 3 jvec
+        real(sub2_dp), dimension(1:3) :: jvec = (/0.0D0, 0.0D0, 1.0D0/)
+    end type sub2_agntype
+    type(sub2_agntype) :: sub2_agn
+
     !!----- Sink arrays
     integer, parameter :: sub2_ncellvar = 5      !! host cell variables (RAMSES 3D: rho, rho*vx, rho*vy, rho*vz, E)
 

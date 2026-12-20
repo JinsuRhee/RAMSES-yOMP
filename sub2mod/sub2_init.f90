@@ -762,6 +762,46 @@ subroutine sub2_init_readparam()
 
     !! AGN feedback inside the grid: with the accretion of SUB2 and RAMSES sink_AGN
     sub2_fb_on = sub2_acc_mode /= sub2_acc_none .and. sub2_ramparam%sink_agn
+    !! AGN parameters of the grids: sub2_agn_* when set, else the RAMSES value
+    sub2_agn%x_floor = own(sub2_agn_xfloor,  sub2_ramparam%x_floor)
+    sub2_agn%eagn_t  = own(sub2_agn_eff_t,   sub2_ramparam%eagn_t)
+    sub2_agn%eagn_k  = own(sub2_agn_eff_k,   sub2_ramparam%eagn_k)
+    sub2_agn%tagn    = own(sub2_agn_tagn,    sub2_ramparam%tagn)
+    sub2_agn%t2max_k = own(sub2_agn_t2max,   sub2_ramparam%t2max/sub2_ramparam%aexp)
+    sub2_agn%t2max   = sub2_agn%t2max_k*sub2_ramparam%aexp
+    sub2_agn%f_ek    = own(sub2_agn_fek,     sub2_ramparam%f_ek)
+    sub2_agn%mload   = own(sub2_agn_mload,   sub2_ramparam%mload)
+    sub2_agn%jetfrac = own(sub2_agn_jetfrac, sub2_ramparam%jetfrac)
+    sub2_agn%eps     = sub2_agn_eps
+    select case(trim(adjustl(sub2_agn_mad)))
+    case('inherit');  sub2_agn%mad_jet = sub2_ramparam%mad_jet
+    case('on');       sub2_agn%mad_jet = .true.
+    case('off');      sub2_agn%mad_jet = .false.
+    case default
+        call agn_stop('sub2_agn_mad must be inherit, on or off')
+    end select
+    select case(trim(adjustl(sub2_agn_jaxis)))
+    case('inherit');  sub2_agn%jaxis = 0
+    case('spin');     sub2_agn%jaxis = 1
+    case('gas');      sub2_agn%jaxis = 2
+    case('fixed');    sub2_agn%jaxis = 3
+    case default
+        call agn_stop('sub2_agn_jaxis must be inherit, spin, gas or fixed')
+    end select
+    if(sub2_agn%jaxis == 3) then
+        if(sum(sub2_agn_jvec**2) <= 0.0D0) call agn_stop('sub2_agn_jvec must be non-zero')
+        sub2_agn%jvec = sub2_agn_jvec/sqrt(sum(sub2_agn_jvec**2))
+    end if
+    if(sub2_agn%f_ek > 1.0D0) call agn_stop('sub2_agn_fek must be in [0, 1]')
+    if(sub2_agn_eps >= 1.0D0) call agn_stop('sub2_agn_eps must be in (0, 1), or < 0 for RAMSES')
+    if(sub2_fb_on .and. sub2_ramparam%myid == 1) then
+        write(*,'(A,1P,4(A,E10.3))') ' SUB2 AGN:', ' X_floor =', sub2_agn%x_floor, '  eAGN_T =', sub2_agn%eagn_t, &
+            & '  eAGN_K =', sub2_agn%eagn_k, '  TAGN =', sub2_agn%tagn
+        write(*,'(A,1P,4(A,E10.3),A,L2,2A)') ' SUB2 AGN:', ' T2maxAGN =', sub2_agn%t2max_k, '  f_ek =', sub2_agn%f_ek, &
+            & '  mload =', sub2_agn%mload, '  jetfrac =', sub2_agn%jetfrac, '  mad =', sub2_agn%mad_jet, &
+            & '  jaxis = ', trim(adjustl(sub2_agn_jaxis))
+        if(sub2_agn%eps > 0.0D0) write(*,'(A,1P,E10.3)') ' SUB2 AGN: eps_r (fixed) =', sub2_agn%eps
+    end if
     !! default: N/8, but at least 2 cells beyond the accretion region (heating inside it
     !! leaves a hot, nearly empty core that does not cool), at most the largest radius
     if(sub2_fb_rcells <= 0.0D0) sub2_fb_rcells = min(max(0.125D0*dble(sub2_nn), sub2_acc_rcells + 2.0D0), &
@@ -782,6 +822,19 @@ subroutine sub2_init_readparam()
     end if
 
 contains
+    !! v when set (>= 0), else the RAMSES value r
+    real(sub2_dp) function own(v, r)
+        real(sub2_dp), intent(in) :: v, r
+        own = r
+        if(v >= 0.0D0) own = v
+    end function own
+
+    subroutine agn_stop(msg)
+        character(len=*), intent(in) :: msg
+        if(sub2_ramparam%myid .eq. 1) call sub2_log(msg, 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end subroutine agn_stop
+
     !! index (1, 2, 3) of the value v among the options o1, o2, o3 ('' = unused); stops
     !! for any other value
     integer function acc_opt(v, o1, o2, o3, nm)

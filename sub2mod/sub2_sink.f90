@@ -750,7 +750,7 @@ subroutine accrete_sub2(buf,nv)
   use amr_commons
   use pm_commons
   use hydro_commons
-  use sub2_commons, only: sub2_acchas, sub2_accdmb, sub2_accxb, sub2_accdpb
+  use sub2_commons, only: sub2_acchas, sub2_accdmb, sub2_accxb, sub2_accdpb, sub2_agn, sub2_ramparam
   implicit none
   integer::nv
   real(dp),dimension(1:nv*nsink)::buf
@@ -771,7 +771,7 @@ subroutine accrete_sub2(buf,nv)
   integer,external::sub2_acc_entry
   integer,dimension(1:nvector)::ci,cl
   real(dp),dimension(1:nvector,1:3)::xpos
-  real(dp)::scale,vol,d,dm,fac,epsilon_r,dmsink,ekin,emin
+  real(dp)::scale,vol,d,dm,fac,epsilon_r,dmsink,ekin,emin,dmed
   real(dp),dimension(1:3)::dp_b
 
   nx_loc=(icoarse_max-icoarse_min+1)
@@ -782,14 +782,21 @@ subroutine accrete_sub2(buf,nv)
      if(.not.sub2_acchas(k))cycle
      if(sum(sub2_accdmb(1:8,k))<=0d0)cycle
      ! radiative efficiency as in accrete_bondi
-     if(spin_bh)then
-        epsilon_r=eps_sink(isink)
+     ! (SUB2 sub2_agn_eps, sub2_agn_mad, sub2_agn_xfloor when set)
+     if(sub2_agn%eps>0d0)then
+        epsilon_r=sub2_agn%eps
+        dmed=sub2_ramparam%eddpref*msink(isink)/epsilon_r
      else
-        epsilon_r=0.1d0
+        if(spin_bh)then
+           epsilon_r=eps_sink(isink)
+        else
+           epsilon_r=0.1d0
+        endif
+        dmed=dMEdoverdt(isink)
      endif
-     if(mad_jet)then
-        if(dMBHoverdt(isink)/dMEdoverdt(isink).lt.X_floor)then
-           epsilon_r=epsilon_r*(dMBHoverdt(isink)/(X_floor*dMEdoverdt(isink)))
+     if(sub2_agn%mad_jet)then
+        if(dMBHoverdt(isink)/dmed.lt.sub2_agn%x_floor)then
+           epsilon_r=epsilon_r*(dMBHoverdt(isink)/(sub2_agn%x_floor*dmed))
         endif
      endif
      if(.not.sink_AGN)epsilon_r=0d0

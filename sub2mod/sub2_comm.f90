@@ -125,6 +125,7 @@ subroutine sub2_updateunits()
     sub2_ramparam%clight   = 3.0D10/scale_v
     sub2_ramparam%eddpref  = 4.0D0*acos(-1.0D0)*6.67D-8*1.66D-24/(6.652D-25*3.0D10)*scale_t
     sub2_ramparam%t2max    = T2maxAGN*aexp
+    sub2_agn%t2max         = sub2_agn%t2max_k*aexp           !! 0 until sub2_init_readparam sets t2max_k
 
 end subroutine sub2_updateunits
 !################################################################
@@ -164,14 +165,30 @@ subroutine sub2_updatesink
             if(allocated(dMEdoverdt)) sub2_sinkarray(i)%mdot_edd = dMEdoverdt(i)
             sub2_sinkarray(i)%eps_r = 0.1D0
             if(spin_bh .and. allocated(eps_sink)) sub2_sinkarray(i)%eps_r = eps_sink(i)
+            !! sub2_agn_eps: own radiative efficiency, and the Eddington rate with it
+            if(sub2_agn%eps > 0.0D0) then
+                sub2_sinkarray(i)%eps_r    = sub2_agn%eps
+                sub2_sinkarray(i)%mdot_edd = sub2_ramparam%eddpref*msink(i)/sub2_agn%eps
+            end if
             sub2_sinkarray(i)%spinmag = 0.0D0
             if(allocated(spinmag)) sub2_sinkarray(i)%spinmag = spinmag(i)
+            !! jet axis (sub2_agn_jaxis): as RAMSES AGN_blast (bhspin with spin_bh, else
+            !! jsink), bhspin, jsink or a fixed vector
             sub2_sinkarray(i)%jaxis = 0.0D0
-            if(spin_bh) then
+            select case(sub2_agn%jaxis)
+            case(1)
                 if(allocated(bhspin)) sub2_sinkarray(i)%jaxis(1:ndim) = bhspin(i,1:ndim)
-            else
+            case(2)
                 if(allocated(jsink)) sub2_sinkarray(i)%jaxis(1:ndim) = jsink(i,1:ndim)
-            end if
+            case(3)
+                sub2_sinkarray(i)%jaxis = sub2_agn%jvec
+            case default
+                if(spin_bh) then
+                    if(allocated(bhspin)) sub2_sinkarray(i)%jaxis(1:ndim) = bhspin(i,1:ndim)
+                else
+                    if(allocated(jsink)) sub2_sinkarray(i)%jaxis(1:ndim) = jsink(i,1:ndim)
+                end if
+            end select
             if(allocated(Esave)) then
                 if(Esave(i) /= 0.0D0) sub2_sinkarray(i)%mdot_max = 0.0D0
             end if

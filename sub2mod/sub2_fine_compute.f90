@@ -1417,7 +1417,7 @@ subroutine sub2_feedback(sind, dt)
     g%fb_mbud = g%fb_mbud - dm
     x      = g%fb_x
     eps    = sub2_sinkarray(k)%eps_r
-    if(sub2_ramparam%mad_jet .and. x < sub2_ramparam%x_floor) eps = eps*x/sub2_ramparam%x_floor
+    if(sub2_agn%mad_jet .and. x < sub2_agn%x_floor) eps = eps*x/sub2_agn%x_floor
     dmbh   = (1.0D0 - eps)*dm
     call sub2_acc_face(sub2_sinkarray(k)%sink_pos, face)
 
@@ -1430,16 +1430,16 @@ subroutine sub2_feedback(sind, dt)
         call thermal(e)
     end if
 
-    if(x >= sub2_ramparam%x_floor) then
+    if(x >= sub2_agn%x_floor) then
         !! thermal (quasar) mode
-        g%fb_ewait = g%fb_ewait + sub2_ramparam%eagn_t*eps*dmbh*c2l
+        g%fb_ewait = g%fb_ewait + sub2_agn%eagn_t*eps*dmbh*c2l
         if(.not. saved .and. g%fb_ewait > 0.0D0) then
             mfb = 0.0D0
             do n=1, sub2_nfb
                 if(sum(sub2_fboff(:,n)**2) <= sub2_fbr**2) mfb = mfb + max(h(sub2_fbkey(n),1), smallr)*vol
             end do
             tb = (gam - 1.0D0)*g%fb_ewait/max(mfb, tiny(1.0D0))*sub2_ramparam%scale_t2
-            if(tb > sub2_ramparam%tagn) then
+            if(tb > sub2_agn%tagn) then
                 e = g%fb_ewait
                 g%fb_ewait = 0.0D0
                 call thermal(e)
@@ -1447,17 +1447,17 @@ subroutine sub2_feedback(sind, dt)
         end if
     else
         !! jet (radio) mode
-        if(sub2_ramparam%mad_jet) then
+        if(sub2_agn%mad_jet) then
             ej = (4.10507D0 + 0.328712D0*sub2_sinkarray(k)%spinmag + 76.0849D0*sub2_sinkarray(k)%spinmag**2 &
                 & + 47.9235D0*sub2_sinkarray(k)%spinmag**3 + 3.86634D0*sub2_sinkarray(k)%spinmag**4)/100.0D0*dmbh*c2l
         else
-            ej = sub2_ramparam%eagn_k*eps*dmbh*c2l
+            ej = sub2_agn%eagn_k*eps*dmbh*c2l
         end if
         g%fb_ejet = g%fb_ejet + ej
         g%fb_mjet = g%fb_mjet + dmbh
         mtot = sub2_sinkarray(k)%sink_mass
         if(.not. saved .and. g%fb_mjet > 0.0D0 .and. mtot > g%fb_mjet) then
-            if(g%fb_mjet/(mtot - g%fb_mjet) >= sub2_ramparam%jetfrac) then
+            if(g%fb_mjet/(mtot - g%fb_mjet) >= sub2_agn%jetfrac) then
                 call jet(g%fb_ejet, g%fb_mjet)
                 g%fb_ejet = 0.0D0
                 g%fb_mjet = 0.0D0
@@ -1485,7 +1485,7 @@ contains
         real(sub2_dp) :: rho, eint, emax
         rho  = max(sub2_array(sind)%hydro(key,1), smallr)
         eint = sub2_array(sind)%hydro(key,5) - 0.5D0*sum(sub2_array(sind)%hydro(key,2:4)**2)/rho
-        emax = sub2_ramparam%t2max/sub2_ramparam%scale_t2/(gam - 1.0D0)*rho
+        emax = sub2_agn%t2max/sub2_ramparam%scale_t2/(gam - 1.0D0)*rho
         heat = max(min(de, emax - eint), 0.0D0)
         sub2_array(sind)%fb_esave = sub2_array(sind)%fb_esave + (de - heat)*vol
     end function heat
@@ -1546,7 +1546,7 @@ contains
         do n=1, sub2_nfb
             if(sum(sub2_fboff(:,n)**2) <= rc2) mc = mc + max(sub2_array(sind)%hydro(sub2_fbkey(n),1), 0.0D0)*vol
         end do
-        ml = min(sub2_ramparam%mload*mbh, 0.25D0*mc)
+        ml = min(sub2_agn%mload*mbh, 0.25D0*mc)
         if(ml <= 0.0D0 .or. norm <= 0.0D0) then
             call thermal(e)
             return
@@ -1566,8 +1566,8 @@ contains
             sub2_array(sind)%fb_du(:,b) = sub2_array(sind)%fb_du(:,b) + (sub2_array(sind)%hydro(key,1:5) - u0)*vol
             sub2_array(sind)%fb_e = sub2_array(sind)%fb_e + (sub2_array(sind)%hydro(key,5) - u0(5))*vol
         end do
-        ub  = sqrt(2.0D0*sub2_ramparam%f_ek*e/ml)
-        eth = (1.0D0 - sub2_ramparam%f_ek)*e
+        ub  = sqrt(2.0D0*sub2_agn%f_ek*e/ml)
+        eth = (1.0D0 - sub2_agn%f_ek)*e
         do n=1, sub2_nfb
             xo = sub2_fboff(:,n)
             dz = sum(xo*jh);  rr2 = sum(xo**2) - dz*dz
@@ -1666,7 +1666,7 @@ subroutine sub2_dtcap_update()
             sub2_array(i)%fb_mdp = mdp                    !! budget of the next fine step
             mdef = sub2_array(i)%fb_mdef
             if((mdp > 0.0D0 .or. mdef > 0.0D0) .and. &
-                & (xp >= sub2_ramparam%x_floor .or. sub2_ramparam%mload > 0.0D0)) then
+                & (xp >= sub2_agn%x_floor .or. sub2_agn%mload > 0.0D0)) then
                 !! mass and internal energy within r_fb now
                 mfb = 0.0D0;  efb = 0.0D0
                 associate(h => sub2_array(i)%hydro)
@@ -1682,7 +1682,7 @@ subroutine sub2_dtcap_update()
                 !! R <= r_jet with the weight exp(-R^2/2 r_jet^2) (sub2_feedback, jet), so the
                 !! heating per mass on the axis is that of this weighted mass
                 jt = sqrt(sum(sub2_sinkarray(k)%jaxis**2))
-                if(sub2_jetr < sub2_fbr .and. xp < sub2_ramparam%x_floor .and. jt > 0.0D0) then
+                if(sub2_jetr < sub2_fbr .and. xp < sub2_agn%x_floor .and. jt > 0.0D0) then
                     jh  = sub2_sinkarray(k)%jaxis/jt
                     mfb = 0.0D0;  efb = 0.0D0
                     do n=1, sub2_nfb
@@ -1699,20 +1699,20 @@ subroutine sub2_dtcap_update()
                 end associate
                 if(mfb > 0.0D0) then
                     efb  = efb/mfb
-                    emax = sub2_ramparam%t2max/sub2_ramparam%scale_t2/(gam - 1.0D0)
+                    emax = sub2_agn%t2max/sub2_ramparam%scale_t2/(gam - 1.0D0)
                     !! energy and jet mass kept in the grid now (released at any time)
                     efb = efb + (sub2_array(i)%fb_ewait + sub2_array(i)%fb_esave + sub2_array(i)%fb_ejet)/mfb
-                    if(xp >= sub2_ramparam%x_floor) then
+                    if(xp >= sub2_agn%x_floor) then
                         !! thermal (per accreted mass)
-                        qh = sub2_ramparam%eagn_t*eps*sub2_ramparam%clight**2/mfb
+                        qh = sub2_agn%eagn_t*eps*sub2_ramparam%clight**2/mfb
                         ujet = 0.0D0;  qk = 0.0D0;  q0 = 0.0D0
                     else
                         !! jet (per accreted mass)
-                        qh   = sub2_ramparam%eagn_k*eps*(1.0D0 - eps)*sub2_ramparam%clight**2/mfb
-                        ujet = sub2_ramparam%clight*sqrt(2.0D0*sub2_ramparam%f_ek*sub2_ramparam%eagn_k*eps &
-                            & /sub2_ramparam%mload)
-                        qk   = sub2_ramparam%mload*(1.0D0 - eps)/mfb
-                        q0   = sub2_ramparam%mload*sub2_array(i)%fb_mjet/mfb
+                        qh   = sub2_agn%eagn_k*eps*(1.0D0 - eps)*sub2_ramparam%clight**2/mfb
+                        ujet = sub2_ramparam%clight*sqrt(2.0D0*sub2_agn%f_ek*sub2_agn%eagn_k*eps &
+                            & /sub2_agn%mload)
+                        qk   = sub2_agn%mload*(1.0D0 - eps)/mfb
+                        q0   = sub2_agn%mload*sub2_array(i)%fb_mjet/mfb
                     end if
                     if(tau_w(thi)*thi > cdx) then
                         tlo = 0.0D0

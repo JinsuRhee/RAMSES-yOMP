@@ -293,6 +293,31 @@ module sub2_parameters
     !! r_jet = sub2_jet_rcells dx: radius of the jet cylinder; 0: r_fb (a cylinder as wide as it is high,
     !! which spreads the jet heat almost isotropically). In [1, sub2_fb_rcells].
     real(kind(1.0D0)) ::sub2_jet_rcells = 0.0D0
+    !! AGN feedback parameters of SUB2 (sub2_feedback, accrete_sub2). Each one left at its
+    !! default (< 0, or 'inherit') takes the RAMSES value of &SMBH_PARAMS/&AMR_PARAMS, so a
+    !! namelist without them behaves as before; set one to give the grids their own value.
+    !!   sub2_agn_xfloor  : X_floor   (Eddington ratio between thermal and jet mode)
+    !!   sub2_agn_eff_t   : eAGN_T    (thermal efficiency)
+    !!   sub2_agn_eff_k   : eAGN_K    (jet efficiency)
+    !!   sub2_agn_tagn    : TAGN [K]  (thermal energy waits until it heats r <= r_fb by TAGN)
+    !!   sub2_agn_t2max   : T2maxAGN [K] (temperature cap of a heated cell; times aexp)
+    !!   sub2_agn_fek     : f_ekAGN   (kinetic fraction of the jet energy), in [0, 1]
+    !!   sub2_agn_mload   : mloadAGN  (jet mass loading)
+    !!   sub2_agn_jetfrac : jetfrac   (jet fires when the stored jet mass / M_BH >= jetfrac)
+    !!   sub2_agn_eps     : radiative efficiency, in (0, 1); < 0: RAMSES (eps_sink with
+    !!                      spin_bh, else 0.1). When set, Mdot_Edd of the grids is
+    !!                      4 pi G m_p M / (sigma_T c eps) with this eps.
+    !!   sub2_agn_mad     : 'inherit' (mad_jet), 'on', 'off': jet efficiency eps X/X_floor
+    !!                      below X_floor
+    !!   sub2_agn_jaxis   : jet axis. 'inherit' (bhspin with spin_bh, else the accreted
+    !!                      angular momentum jsink, as AGN_blast), 'spin' (bhspin), 'gas'
+    !!                      (jsink), 'fixed' (sub2_agn_jvec)
+    !!   sub2_agn_jvec    : axis for sub2_agn_jaxis = 'fixed' (normalised, non-zero)
+    real(kind(1.0D0)) ::sub2_agn_xfloor = -1.0D0, sub2_agn_eff_t = -1.0D0, sub2_agn_eff_k = -1.0D0
+    real(kind(1.0D0)) ::sub2_agn_tagn = -1.0D0, sub2_agn_t2max = -1.0D0, sub2_agn_fek = -1.0D0
+    real(kind(1.0D0)) ::sub2_agn_mload = -1.0D0, sub2_agn_jetfrac = -1.0D0, sub2_agn_eps = -1.0D0
+    character(len=16) ::sub2_agn_mad = 'inherit', sub2_agn_jaxis = 'inherit'
+    real(kind(1.0D0)), dimension(1:3) ::sub2_agn_jvec = (/0.0D0, 0.0D0, 1.0D0/)
 
     !! Viscosity (sub2_viscosity, sub2_visc.f90; every sub-step after the hydro step): the
     !! Navier-Stokes shear stress tau = rho nu (grad v + grad v^T - 2/3 div v I), a
@@ -332,6 +357,8 @@ module sub2_parameters
         & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
         & sub2_gravity, sub2_accretion, sub2_acc_radius, sub2_acc_sample, sub2_acc_rate, sub2_acc_removal, &
         & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, sub2_jet_rcells, &
+        & sub2_agn_xfloor, sub2_agn_eff_t, sub2_agn_eff_k, sub2_agn_tagn, sub2_agn_t2max, sub2_agn_fek, &
+        & sub2_agn_mload, sub2_agn_jetfrac, sub2_agn_eps, sub2_agn_mad, sub2_agn_jaxis, sub2_agn_jvec, &
         & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax
 
 end module sub2_parameters

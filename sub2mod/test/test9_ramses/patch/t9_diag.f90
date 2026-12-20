@@ -277,6 +277,32 @@ subroutine t9_sink(ilevel)
   close(ilun)
 end subroutine t9_sink
 
+!! t9_spin0: TEST ONLY. env T9_SPIN0 = a (> 0): at the first call (start, before any feedback)
+!! every sink with spinmag = 0 gets spinmag = a and bhspin = z. ic_sink always starts with
+!! spinmag = 0, so the jet axis would follow the angular momentum of the first accreted gas
+!! (noise in gas at rest); a spinning 1e7 M_sun BH keeps its axis for small accreted mass.
+subroutine t9_spin0()
+  use amr_commons
+  use pm_commons, only: nsink, spinmag, bhspin
+  implicit none
+  logical, save :: done = .false.
+  character(len=64) :: cenv
+  integer :: ln, st, i
+  real(dp) :: a
+  if(done) return
+  done = .true.
+  call get_environment_variable('T9_SPIN0', cenv, ln, st)
+  if(st /= 0 .or. ln == 0) return
+  read(cenv,*,iostat=st) a
+  if(st /= 0 .or. a <= 0.0d0) return
+  do i=1, nsink
+     if(spinmag(i) /= 0.0d0) cycle
+     spinmag(i) = a
+     bhspin(i,1:3) = (/0.0d0, 0.0d0, 1.0d0/)
+  end do
+  if(myid == 1) write(*,'(a,es10.3,a)') ' t9_spin0: spinmag = ', a, ', bhspin = z'
+end subroutine t9_spin0
+
 subroutine t9_dump()
   use amr_commons
   use hydro_commons
