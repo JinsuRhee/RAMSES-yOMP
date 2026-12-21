@@ -29,6 +29,9 @@ subroutine sub2_coarse()
     sub2_nmrg = 0
     !! nbody satellites whose sink or host is gone leave the list (they get a grid below)
     call sub2_sat_prune()
+    !! their state on every rank (collective; the owner of a host grid only changes at a
+    !! restart with another ncpu or when the host is absorbed, see sub2_sat_transfer)
+    call sub2_sat_sync()
 
     !!----- Match the updated sink list with
     !!   imatch(i) : sub2_array(i) on this rank       -> index in sub2_sinkarray, -1 : sink gone, remove

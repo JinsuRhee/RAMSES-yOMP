@@ -770,6 +770,7 @@ subroutine sub2_init_readparam()
     if(sub2_ramparam%myid .eq. 1) then
         write(*,'(3A,2(A,L2),1P,A,E10.3,A,I5,A,E10.3)') ' SUB2 DF: ', trim(adjustl(sub2_df)), '', '   analytic', sub2_df_ana, &
             & '   particles', sub2_df_par, '   rmax/dx_min =', sub2_df_rmax, '   nmin =', sub2_df_nmin, '   lnL =', sub2_df_lnlam
+        if(sub2_mrg_mode == sub2_mrg_nbody) write(*,'(A,L2)') ' SUB2 DF: gas friction of satellites outside the box', sub2_df_gas
         if(sub2_ramparam%drag_part) write(*,'(A)') ' SUB2 DF: RAMSES drag_part is not used with sub2_on (SUB2 computes the friction)'
     end if
 

@@ -1038,6 +1038,50 @@ end subroutine sub2_get_fsat
 !################################################################
 !################################################################
 !################################################################
+!! RAMSES gas at the positions x(:,1:n): g(1) density, g(2:4) velocity, g(5) sound speed
+!! squared (gamma (gamma - 1) e/rho) of the leaf cell that contains x (gas dynamical
+!! friction of the satellites outside the host box, sub2_df_gas). The cell lives on the
+!! rank of its domain: that rank fills, one MPI_ALLREDUCE. COLLECTIVE (sub2_nbody_step).
+subroutine sub2_get_gsat(n, x, g)
+    use amr_commons
+    use hydro_commons, only: uold
+    use sub2_commons
+#ifndef WITHOUTMPI
+    use mpi_mod
+#endif
+    implicit none
+    integer, intent(in) :: n
+    real(dp), dimension(1:3,1:n), intent(in) :: x
+    real(dp), dimension(1:5,1:n), intent(out) :: g
+    integer :: k
+    integer, dimension(1:nvector) :: ci, cl
+    real(dp), dimension(1:nvector,1:3) :: xpos
+    real(dp) :: rho, gam
+#ifndef WITHOUTMPI
+    integer :: info
+    real(dp), dimension(1:5,1:n) :: gall
+#endif
+    g = 0.0D0
+    if(n < 1 .or. .not. allocated(uold)) return
+    gam = sub2_ramparam%gamma
+    do k=1, n
+        xpos(1,1:3) = modulo(x(1:3,k), boxlen)
+        call get_cell_index(ci, cl, xpos, nlevelmax, 1)
+        if(cpu_map(ci(1)) /= myid) cycle
+        rho = max(uold(ci(1),1), sub2_ramparam%smallr)
+        g(1,k) = rho
+        g(2:1+ndim,k) = uold(ci(1),2:1+ndim)/rho
+        g(5,k) = gam*(gam - 1.0D0)*max(uold(ci(1),ndim+2)/rho - 0.5D0*sum(g(2:1+ndim,k)**2), 0.0D0)
+    end do
+#ifndef WITHOUTMPI
+    call MPI_ALLREDUCE(g, gall, 5*n, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, info)
+    g = gall
+#endif
+end subroutine sub2_get_gsat
+!################################################################
+!################################################################
+!################################################################
+!################################################################
 !! RAMSES clock: time t (code unit) and coarse step counter nstep_coarse
 !! -> sub2_ramparam%t, %nstep_coarse (sub2_coarse, for sub2_snapshot)
 subroutine sub2_updatetime()
@@ -1068,7 +1112,7 @@ subroutine sub2_df_measure()
     integer, parameter :: nq = 6
     integer :: i, j, ilevel, igrid, jgrid, ipart, npart1, nc, ib
     integer, dimension(:), allocatable :: ic
-    real(dp) :: dxmin, r0, rmax, dl, r, scl
+    real(dp) :: dxmin, r0, rmax, dl, r
     real(dp), dimension(1:3) :: d
     real(dp), dimension(:), allocatable :: buf
 #ifndef WITHOUTMPI
@@ -1082,8 +1126,8 @@ subroutine sub2_df_measure()
     sub2_dfpid = 0
     if(nsink == 0) return
     if(.not. allocated(numbl) .or. .not. allocated(active)) return
-    scl   = boxlen/dble(icoarse_max - icoarse_min + 1)
-    dxmin = scl*0.5D0**(nlevelmax - nlevelsheld)/aexp
+    !! bins in comoving code length (xp), from the finest cell = SUB2 box (sub2_df_accel)
+    dxmin = sub2_info%boxlen
     r0    = 0.05D0*dxmin
     rmax  = sub2_df_rmax*dxmin
     dl    = log(rmax/r0)/dble(sub2_dfnb - 1)
@@ -1113,7 +1157,7 @@ subroutine sub2_df_measure()
                 if(is_star(typep(ipart)) .or. is_dm(typep(ipart))) then
                     do i=1, nc
                         d = xp(ipart,1:3) - xsink(ic(i),1:3)
-                        d = d - scl*nint(d/scl)
+                        d = d - boxlen*nint(d/boxlen)
                         r = sqrt(sum(d**2))
                         if(r >= rmax) cycle
                         ib = 1

@@ -1660,7 +1660,7 @@ subroutine sub2_dtcap_update()
 #endif
     implicit none
 
-    integer :: i, k, n, key, it
+    integer :: i, k, n, key, it, s
     real(sub2_dp) :: dtl, dtc, cdx, wnow, gam, vol, mfb, efb, rho, eint, emax, mdp, xp, eps, qh
     real(sub2_dp) :: tlo, thi, tm, ujet, medd, qk, q0, mdef, jt, dz, rr2, psy
     real(sub2_dp), dimension(1:3) :: jh
@@ -1679,80 +1679,16 @@ subroutine sub2_dtcap_update()
         wnow = sub2_courant_factor*sub2_info%dx/dtc
         thi  = cdx/wnow
         if(sub2_fb_on) then
-            k   = sub2_array(i)%sink_ind
-            eps = sub2_sinkarray(k)%eps_r
-            if(eps <= 0.0D0) eps = 0.1D0                  !! spin efficiency not yet set by RAMSES
-            medd = sub2_sinkarray(k)%mdot_edd
-            if(medd <= 0.0D0) medd = sub2_ramparam%eddpref*sub2_sinkarray(k)%sink_mass/eps   !! not yet set by RAMSES
-            mdp = 2.0D0*sub2_array(i)%acc_mdotstep
-            if(sub2_array(i)%acc_m <= 0.0D0) mdp = max(mdp, medd)
-            xp  = huge(1.0D0)
-            if(medd > 0.0D0) xp = mdp/medd
-            sub2_array(i)%fb_mdp = mdp                    !! budget of the next fine step
-            mdef = sub2_array(i)%fb_mdef
-            if((mdp > 0.0D0 .or. mdef > 0.0D0) .and. &
-                & (xp >= sub2_agn%x_floor .or. sub2_agn%mload > 0.0D0)) then
-                !! mass and internal energy within r_fb now
-                mfb = 0.0D0;  efb = 0.0D0
-                associate(h => sub2_array(i)%hydro)
-                do n=1, sub2_nfb
-                    if(sum(sub2_fboff(:,n)**2) > sub2_fbr**2) cycle
-                    key  = sub2_fbkey(n)
-                    rho  = max(h(key,1), sub2_ramparam%smallr)
-                    eint = max(h(key,5) - 0.5D0*sum(h(key,2:4)**2)/rho, 0.0D0)
-                    mfb  = mfb + rho*vol
-                    efb  = efb + eint*vol
-                end do
-                !! jet narrower than r_fb (sub2_jet_rcells): the jet heat goes to the cylinder
-                !! R <= r_jet with the weight exp(-R^2/2 r_jet^2) (sub2_feedback, jet), so the
-                !! heating per mass on the axis is that of this weighted mass
-                jt = sqrt(sum(sub2_sinkarray(k)%jaxis**2))
-                if(sub2_jetr < sub2_fbr .and. xp < sub2_agn%x_floor .and. jt > 0.0D0) then
-                    jh  = sub2_sinkarray(k)%jaxis/jt
-                    mfb = 0.0D0;  efb = 0.0D0
-                    do n=1, sub2_nfb
-                        dz  = sum(sub2_fboff(:,n)*jh);  rr2 = sum(sub2_fboff(:,n)**2) - dz*dz
-                        if(abs(dz) > sub2_fbr .or. rr2 > sub2_jetr**2) cycle
-                        key  = sub2_fbkey(n)
-                        rho  = max(h(key,1), sub2_ramparam%smallr)
-                        eint = max(h(key,5) - 0.5D0*sum(h(key,2:4)**2)/rho, 0.0D0)
-                        psy  = exp(-0.5D0*rr2/sub2_jetr**2)
-                        mfb  = mfb + rho*psy*vol
-                        efb  = efb + eint*psy*vol
-                    end do
-                end if
-                end associate
-                if(mfb > 0.0D0) then
-                    efb  = efb/mfb
-                    emax = sub2_agn%t2max/sub2_ramparam%scale_t2/(gam - 1.0D0)
-                    !! energy and jet mass kept in the grid now (released at any time)
-                    efb = efb + (sub2_array(i)%fb_ewait + sub2_array(i)%fb_esave + sub2_array(i)%fb_ejet)/mfb
-                    if(xp >= sub2_agn%x_floor) then
-                        !! thermal (per accreted mass)
-                        qh = sub2_agn%eagn_t*eps*sub2_ramparam%clight**2/mfb
-                        ujet = 0.0D0;  qk = 0.0D0;  q0 = 0.0D0
-                    else
-                        !! jet (per accreted mass)
-                        qh   = sub2_agn%eagn_k*eps*(1.0D0 - eps)*sub2_ramparam%clight**2/mfb
-                        ujet = sub2_ramparam%clight*sqrt(2.0D0*sub2_agn%f_ek*sub2_agn%eagn_k*eps &
-                            & /sub2_agn%mload)
-                        qk   = sub2_agn%mload*(1.0D0 - eps)/mfb
-                        q0   = sub2_agn%mload*sub2_array(i)%fb_mjet/mfb
-                    end if
-                    if(tau_w(thi)*thi > cdx) then
-                        tlo = 0.0D0
-                        do it=1, 60
-                            tm = 0.5D0*(tlo + thi)
-                            if(tau_w(tm)*tm > cdx) then
-                                thi = tm
-                            else
-                                tlo = tm
-                            end if
-                        end do
-                        thi = tlo
-                    end if
-                end if
-            end if
+            !! the host, then every satellite inside this grid (their feedback goes to the same
+            !! cells; sub2_pt_begin swaps their state and cell lists in)
+            call fbcap(i)
+            do s=1, sub2_nsat
+                if(sub2_sathost(s) /= sub2_array(i)%sink_id) cycle
+                call sub2_pt_begin(i, s)
+                if(.not. sub2_pt_on) cycle
+                call fbcap(i)
+                call sub2_pt_end(i, s)
+            end do
         end if
         dtl = min(dtl, thi)
     end do
@@ -1764,6 +1700,87 @@ subroutine sub2_dtcap_update()
     sub2_dtcap = dtl
 
 contains
+    !! limit thi by the feedback of the accretion point now in grid i (host or swapped-in
+    !! satellite): the step tau such that the signal speed after its feedback covers
+    !! sub2_nsub_cap sub-steps
+    subroutine fbcap(i)
+        integer, intent(in) :: i
+        k   = sub2_array(i)%sink_ind
+        eps = sub2_sinkarray(k)%eps_r
+        if(eps <= 0.0D0) eps = 0.1D0                  !! spin efficiency not yet set by RAMSES
+        medd = sub2_sinkarray(k)%mdot_edd
+        if(medd <= 0.0D0) medd = sub2_ramparam%eddpref*sub2_sinkarray(k)%sink_mass/eps   !! not yet set by RAMSES
+        mdp = 2.0D0*sub2_array(i)%acc_mdotstep
+        if(sub2_array(i)%acc_m <= 0.0D0) mdp = max(mdp, medd)
+        xp  = huge(1.0D0)
+        if(medd > 0.0D0) xp = mdp/medd
+        sub2_array(i)%fb_mdp = mdp                    !! budget of the next fine step
+        mdef = sub2_array(i)%fb_mdef
+        if((mdp > 0.0D0 .or. mdef > 0.0D0) .and. &
+            & (xp >= sub2_agn%x_floor .or. sub2_agn%mload > 0.0D0)) then
+            !! mass and internal energy within r_fb now
+            mfb = 0.0D0;  efb = 0.0D0
+            associate(h => sub2_array(i)%hydro)
+            do n=1, sub2_nfb
+                if(sum(sub2_fboff(:,n)**2) > sub2_fbr**2) cycle
+                key  = sub2_fbkey(n)
+                rho  = max(h(key,1), sub2_ramparam%smallr)
+                eint = max(h(key,5) - 0.5D0*sum(h(key,2:4)**2)/rho, 0.0D0)
+                mfb  = mfb + rho*vol
+                efb  = efb + eint*vol
+            end do
+            !! jet narrower than r_fb (sub2_jet_rcells): the jet heat goes to the cylinder
+            !! R <= r_jet with the weight exp(-R^2/2 r_jet^2) (sub2_feedback, jet), so the
+            !! heating per mass on the axis is that of this weighted mass
+            jt = sqrt(sum(sub2_sinkarray(k)%jaxis**2))
+            if(sub2_jetr < sub2_fbr .and. xp < sub2_agn%x_floor .and. jt > 0.0D0) then
+                jh  = sub2_sinkarray(k)%jaxis/jt
+                mfb = 0.0D0;  efb = 0.0D0
+                do n=1, sub2_nfb
+                    dz  = sum(sub2_fboff(:,n)*jh);  rr2 = sum(sub2_fboff(:,n)**2) - dz*dz
+                    if(abs(dz) > sub2_fbr .or. rr2 > sub2_jetr**2) cycle
+                    key  = sub2_fbkey(n)
+                    rho  = max(h(key,1), sub2_ramparam%smallr)
+                    eint = max(h(key,5) - 0.5D0*sum(h(key,2:4)**2)/rho, 0.0D0)
+                    psy  = exp(-0.5D0*rr2/sub2_jetr**2)
+                    mfb  = mfb + rho*psy*vol
+                    efb  = efb + eint*psy*vol
+                end do
+            end if
+            end associate
+            if(mfb > 0.0D0) then
+                efb  = efb/mfb
+                emax = sub2_agn%t2max/sub2_ramparam%scale_t2/(gam - 1.0D0)
+                !! energy and jet mass kept in the grid now (released at any time)
+                efb = efb + (sub2_array(i)%fb_ewait + sub2_array(i)%fb_esave + sub2_array(i)%fb_ejet)/mfb
+                if(xp >= sub2_agn%x_floor) then
+                    !! thermal (per accreted mass)
+                    qh = sub2_agn%eagn_t*eps*sub2_ramparam%clight**2/mfb
+                    ujet = 0.0D0;  qk = 0.0D0;  q0 = 0.0D0
+                else
+                    !! jet (per accreted mass)
+                    qh   = sub2_agn%eagn_k*eps*(1.0D0 - eps)*sub2_ramparam%clight**2/mfb
+                    ujet = sub2_ramparam%clight*sqrt(2.0D0*sub2_agn%f_ek*sub2_agn%eagn_k*eps &
+                        & /sub2_agn%mload)
+                    qk   = sub2_agn%mload*(1.0D0 - eps)/mfb
+                    q0   = sub2_agn%mload*sub2_array(i)%fb_mjet/mfb
+                end if
+                if(tau_w(thi)*thi > cdx) then
+                    tlo = 0.0D0
+                    do it=1, 60
+                        tm = 0.5D0*(tlo + thi)
+                        if(tau_w(tm)*tm > cdx) then
+                            thi = tm
+                        else
+                            tlo = tm
+                        end if
+                    end do
+                    thi = tlo
+                end if
+            end if
+        end if
+    end subroutine fbcap
+
     !! signal speed after the feedback of the mass accreted in tau (mdp tau, plus the
     !! deferred mdef; heating; jet kick, q0: the jet mass kept)
     real(sub2_dp) function tau_w(tau)
@@ -2056,7 +2073,7 @@ end function sub2_ptdist2
 !! Satellites of grid sind at the start (lend = .false.) and the end (lend = .true.) of
 !! its fine step (serial, owner rank): state of the fine step as sub2_fine_update and
 !! sub2_fine_compute set it for the grid (mass, rate limit, feedback mode, no energy
-!! budget: the time step limit of sub2_dtcap_update counts the host only), then the
+!! budget fb_mdp dt + fb_mdef, as for the host: sub2_dtcap_update counts the satellites), then the
 !! mass accreted in the fine step (acc_dmstep, acc_mdotstep).
 subroutine sub2_sat_fine(sind, dt, lend)
     use sub2_commons
@@ -2078,6 +2095,7 @@ subroutine sub2_sat_fine(sind, dt, lend)
             p%acc_mdotmax = sub2_sinkarray(js)%mdot_max
             p%macc0       = p%acc_m
             p%fb_mbud     = huge(1.0D0)
+            if(sub2_fb_on .and. sub2_nsub_cap > 0) p%fb_mbud = p%fb_mdp*dt + p%fb_mdef
             if(sub2_fb_on) then
                 p%fb_mprev = p%acc_m
                 p%fb_x = huge(1.0D0)

@@ -162,6 +162,10 @@ subroutine sub2_merge_check()
                 im = i;  ic = j
             end if
             q = min(mi, mj)/max(mi, mj, tiny(1.0D0))
+            !! nbody: a companion to hand off keeps its grid (and its accretion and AGN
+            !! feedback) until the two grids overlap; then it becomes a satellite (between
+            !! L/2 and L it is outside the host box and its AGN feedback is missing)
+            if(lnb .and. q <= sub2_nbody_qmax .and. .not. forced) cycle
             gone(ic) = .true.
             nnew = nnew + 1
             if(lnb .and. q <= sub2_nbody_qmax) then
@@ -446,7 +450,7 @@ subroutine sub2_nbody_step()
     real(sub2_dp), dimension(1:3) :: d, a, apm, gx
     real(sub2_dp) :: pe
     real(sub2_dp), dimension(:), allocatable :: buf
-    real(sub2_dp), dimension(:,:), allocatable :: fsat, xsat, asat
+    real(sub2_dp), dimension(:,:), allocatable :: fsat, xsat, asat, gsat
     integer :: t, jt
     real(sub2_dp) :: gmt
     real(sub2_dp), dimension(1:3) :: dst
@@ -487,6 +491,10 @@ subroutine sub2_nbody_step()
     !!----- RAMSES acceleration field at the satellites (collective)
     xsat = sub2_satx(:,1:ns)
     call sub2_get_fsat(ns, xsat, fsat)
+    !!----- RAMSES gas at the satellites (gas friction outside the box; collective)
+    allocate(gsat(1:5,1:ns))
+    gsat = 0.0D0
+    if(sub2_df_gas) call sub2_get_gsat(ns, xsat, gsat)
 
     !!----- Accelerations (every rank, the same numbers), all at the positions of the
     !!   start of the step. Satellites of the same host attract each other with the
@@ -509,6 +517,12 @@ subroutine sub2_nbody_step()
             if(sub2_ramparam%ext_type /= 0) call sub2_extpot(sub2_ramparam%ext_type, sub2_ramparam%ext_par, &
                 & sub2_ramparam%boxlen, sub2_satx(:,s), pe, gx)
             a = fsat(:,s) + gx - apm - gmh*d/(r2 + eps**2)**1.5D0
+            !! gas dynamical friction (Ostriker 1999, sub2_df_gas)
+            j = sub2_sink_index(sub2_satid(s))
+            if(sub2_df_gas .and. j > 0 .and. dt > 0.0D0 .and. gsat(1,s) > 0.0D0) then
+                call gas_df(sub2_sinkarray(j)%sink_mass, sub2_satv(:,s), gsat(:,s), gx)
+                a = a + gx
+            end if
         end if
         do t=1, ns
             if(t == s .or. sub2_sathost(t) /= sub2_sathost(s)) cycle
@@ -531,6 +545,8 @@ subroutine sub2_nbody_step()
         end if
         asat(:,s) = a
     end do
+
+    deallocate(gsat)
 
     !!----- Integrate
     do s=1, ns
@@ -562,6 +578,33 @@ subroutine sub2_nbody_step()
     deallocate(buf, fsat, xsat, asat)
 
 contains
+    !! Ostriker (1999) gas friction, implicit like sub2_df_accel: a = -k v_rel/(1 + k dt)
+    subroutine gas_df(m, v, g, ag)
+        real(sub2_dp), intent(in) :: m
+        real(sub2_dp), dimension(1:3), intent(in) :: v
+        real(sub2_dp), dimension(1:5), intent(in) :: g
+        real(sub2_dp), dimension(1:3), intent(out) :: ag
+        real(sub2_dp) :: gc, vr, c2, mach, lnl, ci, k
+        real(sub2_dp), dimension(1:3) :: dv
+        ag = 0.0D0
+        gc = sub2_ramparam%factG
+        dv = v - g(2:4)
+        vr = sqrt(sum(dv**2))
+        if(vr <= 0.0D0) return
+        c2   = max(g(5), tiny(1.0D0))
+        mach = vr/sqrt(c2)
+        lnl  = max(log(lbox*(vr**2 + c2)/(gc*m)), 0.0D0)       !! ln(b_max/b_min)
+        if(mach < 1.0D0) then
+            mach = min(mach, 0.99D0)
+            ci = 0.5D0*log((1.0D0 + mach)/(1.0D0 - mach)) - mach
+        else
+            mach = max(mach, 1.01D0)
+            ci = 0.5D0*log(1.0D0 - 1.0D0/mach**2) + lnl
+        end if
+        ci = min(max(ci, 0.0D0), lnl)
+        k  = 4.0D0*acos(-1.0D0)*gc**2*m*g(1)*ci/vr**3
+        ag = -k*dv/(1.0D0 + k*dt)
+    end subroutine gas_df
     !! Acceleration of satellite ks from grid ig (see above)
     subroutine grid_accel(ig, ks, acc)
         integer, intent(in) :: ig, ks
@@ -844,3 +887,56 @@ subroutine sub2_pt_unpack(a, p)
     p%fb_mprev = a(91);  p%fb_x = a(92);  p%fb_e = a(93);  p%fb_mdp = a(94)
     p%fb_mbud = huge(1.0D0);  p%fb_mdef = a(96);  p%macc0 = a(97)
 end subroutine sub2_pt_unpack
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! nbody satellites: make sub2_satst the same on every rank, from the rank that holds
+!! the host grid (collective). sub2_coarse calls it before the grids move between ranks
+!! (so the new owner has the state), and sub2_restart_write before writing it.
+subroutine sub2_sat_sync()
+    use sub2_commons
+#ifndef WITHOUTMPI
+    use mpi_mod
+#endif
+    implicit none
+    integer, parameter :: np = 101                      !! state (97), satinp, satdp(3)
+    integer :: s, i, m0
+    logical :: own
+    real(sub2_dp), dimension(:), allocatable :: pb
+#ifndef WITHOUTMPI
+    integer :: info
+    real(sub2_dp), dimension(:), allocatable :: pb_all
+#endif
+    if(sub2_nsat == 0) return
+    allocate(pb(1:np*sub2_nsat))
+    pb = 0.0D0
+    do s=1, sub2_nsat
+        own = .false.
+        do i=1, sub2_info%indend
+            if(sub2_array(i)%sink_id == sub2_sathost(s)) own = .true.
+        end do
+        m0 = np*(s-1)
+        if(own) then
+            call sub2_pt_pack(sub2_satst(s), pb(m0+1:m0+97))
+            pb(m0+98) = merge(1.0D0, 0.0D0, sub2_satinp(s))
+            pb(m0+99:m0+101) = sub2_satdp(:,s)
+        end if
+        pb(m0+1) = merge(1.0D0, 0.0D0, own)                 !! (sink_ind: owner count here)
+    end do
+#ifndef WITHOUTMPI
+    allocate(pb_all(1:np*sub2_nsat))
+    call MPI_ALLREDUCE(pb, pb_all, np*sub2_nsat, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, info)
+    pb = pb_all
+    deallocate(pb_all)
+#endif
+    do s=1, sub2_nsat
+        m0 = np*(s-1)
+        if(pb(m0+1) < 0.5D0) cycle                          !! no rank holds the host grid: keep
+        call sub2_pt_unpack(pb(m0+1:m0+97), sub2_satst(s))
+        sub2_satinp(s)  = pb(m0+98) > 0.5D0
+        sub2_satdp(:,s) = pb(m0+99:m0+101)
+        sub2_satst(s)%sink_ind = 0                          !! set again at the next fine step
+    end do
+    deallocate(pb)
+end subroutine sub2_sat_sync

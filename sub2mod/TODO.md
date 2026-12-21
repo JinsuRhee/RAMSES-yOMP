@@ -1,7 +1,7 @@
 # SUB2 TODO
 
 Same list as the manual (`note/sections/todo.tex`, which has the details and the test
-references). Updated 2026-12-06.
+references). Updated 2026-12-21.
 
 ## Before the stable version
 
@@ -25,6 +25,10 @@ references). Updated 2026-12-06.
    repository, or a copy on the cluster.
 5. The open RAMSES-yOMP bugs (below): fix them in the core, or keep the work-arounds.
    Then tag the version.
+6. Cosmological runs: no verification run of the SUB2 cosmology path (aexp in the units,
+   factG, comoving grid, feedback T2max aexp, DF). A zoom run with SUB2 against ref.
+7. Several MPI ranks: merge, satellites, `sub2_sat_sync`, satellite restart and state
+   transfer were tested on 1 rank only.
 
 ## Coupling (active mode)
 
@@ -50,40 +54,46 @@ references). Updated 2026-12-06.
   Only the needed ones, because of cost.
 - **Sink mergers, `sub2_merge = 'nbody'`** (stages 2 and 3 done: hand-off, orbit, grid
   gravity; accretion and AGN feedback of the satellites inside the host grid with the
-  host's models, `sub2_pt_begin`/`sub2_pt_end`)
-  - A satellite outside its host's box gives no AGN feedback (and does not accrete);
-    inside the box it accretes and feeds back with the host's models (decided 2026-12-21).
-    **Write this in the manual.**
-  - Stage 3 limits: the satellite state (`sub2_satst`) lives on the owner rank of the host
-    grid and is lost if that grid changes rank or the host is absorbed by another sink;
-    the satellite's feedback is not in the time step limit (`sub2_dtcap_update`, no
-    energy budget `fb_mbud`); its accretion and feedback cells stop at the grid edge; the
+  host's models, `sub2_pt_begin`/`sub2_pt_end`; flat hierarchy; restart; DF)
+  - Done 2026-12-21:
+    - Hand-off only when the two grids overlap (alternative 1); a bound pair whose grids
+      do not overlap keeps both grids (and its RAMSES/SUB2 accretion and feedback).
+      Between L/2 and L the satellite is outside the host box: no accretion, its AGN
+      feedback is missing (in the manual).
+    - Restart: `sub2_sat_<nchar>.out` (rank 1; list, orbit, stored feedback, state,
+      last-Poisson flags). Test R1 (data_merge/R1a, R1b): read back, no new hand-off,
+      the orbit agrees to 5e-4 after 0.5 Myr, but not bitwise. Lead: the host `vsink` in
+      the dump (1.19e-5 code) differs from what the continuous run carries (about 1e-7);
+      without a satellite (R2) the difference is 1e-5 relative. Some RAMSES-side state
+      of the host (cloud velocities?) with a satellite is not in the output. Open.
+    - Fixed with it: a restart stopped if the task list held a sink without a grid
+      (owner 0: nbody satellite, or a sink absorbed before the output).
+    - Satellite state kept on every rank at each coarse step (`sub2_sat_sync`): survives
+      a change of owner rank of the host grid.
+    - Satellite feedback in the time step limit (`sub2_dtcap_update`) and its energy
+      budget `fb_mbud`.
+    - Gas DF outside the box (`sub2_df_gas`, Ostriker 1999, b_max = finest cell).
+    - DF lengths in the SUB2 box (comoving finest cell), not the sink dx_min of RAMSES
+      (larger by 2**nlevelsheld/aexp in cosmo runs).
+  - Stage 4 (TODO, in the manual): below `sub2_merge_rbin`, a sub-grid binary
+    (hardening by stars and gas, GW emission) instead of the immediate absorption.
+  - Ignored (in the manual): the host does not get the reaction to the unsoftened
+    satellite force (order q).
+  - Stage 3 limits: accretion and feedback cells of a satellite stop at the grid edge; the
     models see only the satellite's own mass (host potential not in the Bondi radius or
-    the binding test of `auto`); outside the box a satellite neither accretes nor feeds
-    back (RAMSES accretion stays off).
-  - Stage 4: below `sub2_merge_rbin`, a sub-grid binary (hardening by stars and gas, GW
-    emission) instead of the immediate absorption.
-  - Dynamical friction (`sub2_df`, done 2026-12-21; RAMSES `drag_part` off with SUB2).
-    Verified only with the analytic Hernquist background (data_merge/D1, D2 against
-    scripts/df_ref.py). Open: the particle background (profiles from RAMSES stars/DM)
-    has no test yet (needs a particle IC, server); cosmological runs (comoving units,
-    aexp) not checked; gas friction outside the host box (Ostriker 1999, b_max = dx_min)
-    not included; the host's own friction with particles uses the mean within the first
-    radius with sub2_df_nmin particles; only the Hernquist potential as analytic background.
-  - The host does not get the reaction to the unsoftened satellite force (order q).
-  - Satellites are not written to the restart: after a restart they are handed off
-    again from `xsink`, `vsink` (stored AGN energy lost).
-  - livebc: the RAMSES ghosts hold the softened satellite potential (split, mass and
-    sink bc remove its cloud from E).
-  - Flat hierarchy (done): a sink with satellites can be handed off; its satellites move
-    to the new host with their state; satellites of one host attract each other (direct,
-    softened) and merge below `sub2_merge_rbin`. A satellite does not interact with
-    sinks that are not satellites of the same host.
-  - A satellite outside its host's box neither accretes nor feeds back, even a massive
-    one (T1: a 1e7 sink handed off at 4 dx_min of a 1.2e8 sink stops accreting at
-    125 pc). Options: hand off only inside the box, or let RAMSES accrete for it outside.
-  - RAMSES moves the satellite cloud on its own orbit between coarse steps (it is
-    re-created on the SUB2 orbit at each coarse step).
+    the binding test of `auto`).
+  - DF open: the particle background has no test yet (needs a particle IC, server); no
+    cosmological test run; the host's own friction with particles uses the mean within
+    the first radius with sub2_df_nmin particles; only the Hernquist potential as
+    analytic background; gas DF of the hosts (RAMSES resolves the wake beyond dx_min).
+  - livebc1/2/3: the ghost potential is the RAMSES phi, which holds the softened clouds
+    of the host and of the satellites (by design of these modes; split, mass and sink bc
+    remove them from E). Use a split/mass/sink bc with nbody.
+  - RAMSES moves the satellite's cloud particles with the RAMSES force during the fine
+    steps between two coarse steps; they are re-created on the SUB2 orbit at each coarse
+    step. In between, the satellite mass in the RAMSES gravity drifts from the SUB2 orbit
+    by at most |a_SUB2 - a_RAMSES| t_coarse^2/2.
+  - A satellite does not interact with sinks that are not satellites of the same host.
 - **Later**
   - Gas drag on the sink.
   - Seed mass of new sinks.
@@ -119,6 +129,10 @@ references). Updated 2026-12-06.
     unresolvable in the RAMSES cells (v_A ~ v_c needed at 31 pc).
 
 ## RAMSES-yOMP bugs
+
+- **Open (cosmo runs):** typo `ds2_sink=ns_sink` for `ns2_sink`, and `r_gal`/`r_bhr`
+  set in comoving units for the sink formation (fixes being committed one by one in the
+  `yomp_bugfix` clone).
 
 - **Open:** `amr_step` calls `AGN_feedback` whatever `sink_AGN` is. Work-around:
   `eAGN_K = eAGN_T = mloadAGN = 0`.

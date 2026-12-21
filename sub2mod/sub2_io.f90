@@ -40,6 +40,8 @@ subroutine sub2_restart_read()
     real(sub2_dp), dimension(:), allocatable :: buf
     integer, external :: sub2_array_buflen
     integer, dimension(1:2) :: ibuf2
+    real(sub2_dp), dimension(:,:), allocatable :: sbuf
+    logical, dimension(:), allocatable :: lbuf
 #ifndef WITHOUTMPI
     integer :: info
     integer, dimension(MPI_STATUS_SIZE) :: istatus
@@ -100,7 +102,8 @@ subroutine sub2_restart_read()
     sub2_task_load = 0
     if(ncpu_old == ncpu) then
         do j=1, ntask
-            !! owner 0: a sink absorbed before the output (sub2_merge_check), no grid
+            !! owner 0: a sink absorbed before the output (sub2_merge_check) or an nbody
+            !! satellite, no grid
             if(sub2_task_rank(j) < 1) cycle
             sub2_task_load(sub2_task_rank(j)) = sub2_task_load(sub2_task_rank(j)) + 1
         end do
@@ -227,8 +230,9 @@ subroutine sub2_restart_read()
             if(aux) close(ilua)
         end do
 
-        if(ngot /= ntask) then
-            call sub2_log('number of grids in the files /= ntask', 'sub2_restart_read')
+        !! owner 0 (absorbed sink, nbody satellite): no grid in the files
+        if(ngot /= count(sub2_task_rank(1:ntask) > 0)) then
+            call sub2_log('number of grids in the files /= ntask with an owner', 'sub2_restart_read')
             call sub2_cleanstop()
         end if
 #ifndef WITHOUTMPI
@@ -270,6 +274,59 @@ subroutine sub2_restart_read()
     end if
 #endif
     sub2_npend = ibuf2(1)
+
+    !!----- nbody satellites (optional file sub2_sat_<nchar>.out; rank 1 reads, broadcast)
+    sub2_nsat = 0
+    if(sub2_mrg_mode == sub2_mrg_nbody) then
+        ibuf2 = 0
+        if(myid == 1) then
+            filename = TRIM(filedir)//'sub2_sat_'//nchar//'.out'
+            open(newunit=ilun, file=TRIM(filename), form='unformatted', status='old', action='read', iostat=ierr)
+            if(ierr == 0) then
+                read(ilun) ibuf2(1), ibuf2(2)
+                if(ibuf2(1) > sub2_ramparam%nsinkmax .or. (ibuf2(1) > 0 .and. ibuf2(2) /= 98)) then
+                    call sub2_log('bad satellite restart file', 'sub2_restart_read')
+                    call sub2_cleanstop()
+                end if
+                if(ibuf2(1) > 0) then
+                    allocate(sbuf(1:97, 1:ibuf2(1)), lbuf(1:2*ibuf2(1)))
+                    read(ilun) sub2_satid(1:ibuf2(1)), sub2_sathost(1:ibuf2(1))
+                    read(ilun) sub2_satx(:,1:ibuf2(1)), sub2_satv(:,1:ibuf2(1)), sub2_satfb(:,1:ibuf2(1))
+                    read(ilun) lbuf
+                    read(ilun) sub2_satdp(:,1:ibuf2(1))
+                    read(ilun) sbuf
+                    sub2_satin(1:ibuf2(1))  = lbuf(1:ibuf2(1))
+                    sub2_satinp(1:ibuf2(1)) = lbuf(ibuf2(1)+1:2*ibuf2(1))
+                    deallocate(lbuf)
+                end if
+                close(ilun)
+            end if
+        end if
+#ifndef WITHOUTMPI
+        call MPI_BCAST(ibuf2, 2, MPI_INTEGER, 0, MPI_COMM_WORLD, info)
+#endif
+        sub2_nsat = ibuf2(1)
+        if(sub2_nsat > 0) then
+            if(.not. allocated(sbuf)) allocate(sbuf(1:97, 1:sub2_nsat))
+#ifndef WITHOUTMPI
+            call MPI_BCAST(sub2_satid, sub2_nsat, MPI_INTEGER, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sub2_sathost, sub2_nsat, MPI_INTEGER, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sub2_satx, 3*sub2_nsat, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sub2_satv, 3*sub2_nsat, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sub2_satfb, 5*sub2_nsat, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sub2_satin, sub2_nsat, MPI_LOGICAL, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sub2_satinp, sub2_nsat, MPI_LOGICAL, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sub2_satdp, 3*sub2_nsat, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sbuf, 97*sub2_nsat, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
+#endif
+            do j=1, sub2_nsat
+                call sub2_pt_unpack(sbuf(:,j), sub2_satst(j))
+                sub2_satst(j)%sink_ind = 0
+            end do
+            deallocate(sbuf)
+            if(myid == 1) write(*,'(a,i5,a)') ' SUBSUB restart:', sub2_nsat, ' nbody satellite(s)'
+        end if
+    end if
 
     !!----- Check: this rank holds exactly the grids it owns
     if(sub2_info%indend /= nmine) then
@@ -334,6 +391,7 @@ subroutine sub2_restart_write(filedir, nchar)
     character(len=5)   :: crank
     character(len=256) :: filename
     integer :: ilun, ierr, i
+    real(sub2_dp), dimension(:,:), allocatable :: sbuf
 
     if(.not. sub2_on) return
 
@@ -369,6 +427,34 @@ subroutine sub2_restart_write(filedir, nchar)
             write(ilun) 0, 0
         end if
         close(ilun)
+    end if
+
+    !!----- nbody satellites (collective sync, then rank 1 writes the replicated list)
+    if(sub2_mrg_mode == sub2_mrg_nbody) then
+        call sub2_sat_sync()
+        if(sub2_ramparam%myid == 1) then
+            filename = TRIM(filedir)//'sub2_sat_'//TRIM(nchar)//'.out'
+            open(newunit=ilun, file=TRIM(filename), form='unformatted', &
+                 status='replace', action='write', iostat=ierr)
+            if(ierr /= 0) then
+                call sub2_log('Cannot open '//TRIM(filename), 'sub2_restart_write')
+                call sub2_cleanstop()
+            end if
+            write(ilun) sub2_nsat, 98       !! 98: format with satinp, satdp (state of 97 numbers)
+            if(sub2_nsat > 0) then
+                allocate(sbuf(1:97, 1:sub2_nsat))
+                do i=1, sub2_nsat
+                    call sub2_pt_pack(sub2_satst(i), sbuf(:,i))
+                end do
+                write(ilun) sub2_satid(1:sub2_nsat), sub2_sathost(1:sub2_nsat)
+                write(ilun) sub2_satx(:,1:sub2_nsat), sub2_satv(:,1:sub2_nsat), sub2_satfb(:,1:sub2_nsat)
+                write(ilun) sub2_satin(1:sub2_nsat), sub2_satinp(1:sub2_nsat)
+                write(ilun) sub2_satdp(:,1:sub2_nsat)
+                write(ilun) sbuf
+                deallocate(sbuf)
+            end if
+            close(ilun)
+        end if
     end if
 
     !!----- sub2_array of this rank
