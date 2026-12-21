@@ -1182,6 +1182,9 @@ subroutine sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
     real(sub2_dp), dimension(1:2,1:3) :: wc
     real(sub2_dp), dimension(:,:,:), allocatable :: cm
     real(sub2_dp), dimension(:), allocatable :: msrc
+    integer :: s, jsat
+    real(sub2_dp), dimension(1:3) :: dsat
+    integer, external :: sub2_sink_index
 
     lf  = sub2_info%boxlen
     pi4 = 4.0D0*acos(-1.0D0)
@@ -1198,6 +1201,10 @@ subroutine sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
     do d=1, 3
         lo(d) = min(lo(d), floor((-rcl - xref(d))/lf) - 1)
         hi(d) = max(hi(d), floor(( rcl - xref(d))/lf) + 2)
+        if(sub2_nsat > 0) then                       !! satellite clouds (inside the box)
+            lo(d) = min(lo(d), floor((-rcl - 0.5D0*lf - xref(d))/lf) - 1)
+            hi(d) = max(hi(d), floor(( rcl + 0.5D0*lf - xref(d))/lf) + 2)
+        end if
     end do
     allocate(cm(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3)))
     cm = 0.0D0
@@ -1258,6 +1265,17 @@ subroutine sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
         end do
     end if
 
+    !! nbody satellites inside this box: their RAMSES cloud too (the grid has them as
+    !! Plummer points, sub2_poisson)
+    do s=1, sub2_nsat
+        if(sub2_sathost(s) /= sub2_array(sind)%sink_id .or. .not. sub2_satin(s)) cycle
+        jsat = sub2_sink_index(sub2_satid(s))
+        if(jsat < 1) cycle
+        dsat = sub2_satx(:,s) - sub2_sinkarray(sub2_array(sind)%sink_ind)%sink_pos
+        dsat = dsat - sub2_ramparam%boxlen*nint(dsat/sub2_ramparam%boxlen)
+        call add_cloud(sub2_sinkarray(jsat)%sink_mass, dsat)
+    end do
+
     !! Gas of the records overlapping the grid box [-L/2, L/2]^3 (splitbc only;
     !! sinkbc: the grid gas stays in E)
     do kb=kb0, kb1
@@ -1317,6 +1335,63 @@ contains
         real(sub2_dp), intent(in) :: lf
         prism_cell = maxval(abs(xk)) - lf < (dble(nbe) - 1.0D-9)*lf
     end function prism_cell
+
+    !! RAMSES cloud of a sink of mass msk at off (relative to the grid sink), CIC on the
+    !! finest cells as above (point_mass_sink: the central particle only)
+    subroutine add_cloud(msk, off)
+        real(sub2_dp), intent(in) :: msk
+        real(sub2_dp), dimension(1:3), intent(in) :: off
+        integer :: i2, j2, k2, nc
+        real(sub2_dp) :: mc
+        real(sub2_dp), dimension(1:3) :: pp
+        if(msk == 0.0D0) return
+        if(sub2_ramparam%point_mass_sink) then
+            call cic(msk, off)
+            return
+        end if
+        nc = 0
+        do k2=-2*ir, 2*ir
+            do j2=-2*ir, 2*ir
+                do i2=-2*ir, 2*ir
+                    pp = (/dble(i2), dble(j2), dble(k2)/)*dxc/2.0D0
+                    if(sqrt(sum(pp**2)) <= rcl) nc = nc + 1
+                end do
+            end do
+        end do
+        mc = msk/dble(max(nc, 1))
+        do k2=-2*ir, 2*ir
+            do j2=-2*ir, 2*ir
+                do i2=-2*ir, 2*ir
+                    pp = (/dble(i2), dble(j2), dble(k2)/)*dxc/2.0D0
+                    if(sqrt(sum(pp**2)) > rcl) cycle
+                    call cic(mc, off + pp)
+                end do
+            end do
+        end do
+    end subroutine add_cloud
+
+    !! mass mp at xp (relative to the grid sink) -> cm, CIC on the lattice xref + m L
+    subroutine cic(mp, xp)
+        real(sub2_dp), intent(in) :: mp
+        real(sub2_dp), dimension(1:3), intent(in) :: xp
+        integer :: a2, b2, c2
+        integer, dimension(1:3) :: ib
+        real(sub2_dp), dimension(1:3) :: uu, ff
+        real(sub2_dp), dimension(1:2,1:3) :: ww
+        uu = (xp - xref)/lf
+        ib = floor(uu)
+        ff = uu - dble(ib)
+        ww(1,:) = 1.0D0 - ff
+        ww(2,:) = ff
+        do c2=1, 2
+            do b2=1, 2
+                do a2=1, 2
+                    cm(ib(1)+a2-1, ib(2)+b2-1, ib(3)+c2-1) = cm(ib(1)+a2-1, ib(2)+b2-1, ib(3)+c2-1) &
+                        & + mp*ww(a2,1)*ww(b2,2)*ww(c2,3)
+                end do
+            end do
+        end do
+    end subroutine cic
 
     !! Lattice Green function g(n) (table, -1/(4 pi |n|) beyond)
     real(sub2_dp) function lgf(nn)

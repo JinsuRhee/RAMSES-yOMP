@@ -153,9 +153,11 @@ subroutine sub2_poisson(sind)
     integer, intent(in) :: sind
 
     !! Local variables
-    integer :: key, mode0, niter, n, k, b, d, ic
-    real(sub2_dp) :: fact, rhobar, phibar, res, rsum, ncell, gm, pe, hl, bl
-    real(sub2_dp), dimension(1:3) :: xs, ge, xk
+    integer :: key, mode0, niter, n, k, b, d, ic, s, js
+    real(sub2_dp) :: fact, rhobar, phibar, res, rsum, ncell, gm, pe, hl, bl, gms, eps
+    real(sub2_dp), dimension(1:3) :: xs, ge, xk, ds
+    logical :: lsat
+    integer, external :: sub2_sink_index
     integer, dimension(1:sub2_nn,1:3) :: lb
     logical :: lsink, lext, lpart
 
@@ -250,6 +252,28 @@ subroutine sub2_poisson(sind)
             sub2_mg(0)%u(key) = sub2_mg(0)%u(key) + gm*sub2_rinv(key)
         end do
         !$omp end do
+    end if
+    !!----- nbody satellites inside the box: Plummer points (softening sub2_nbody_eps
+    !!   cells), removed like the host sink (their RAMSES cloud is not in the source:
+    !!   sub2_get_pdens, sub2_split_self). Offset and flag kept for sub2_nbody_step.
+    lsat = lsink .and. sub2_nsat > 0
+    eps  = sub2_nbody_eps*sub2_info%dx
+    if(lsat) then
+        do s=1, sub2_nsat
+            if(sub2_sathost(s) /= sub2_array(sind)%sink_id) cycle
+            call sat_point(s, js, ds, gms)
+            !$omp master
+            sub2_satinp(s) = sub2_satin(s) .and. js > 0
+            sub2_satdp(:,s) = ds
+            !$omp end master
+            if(.not. sub2_satin(s) .or. js < 1) cycle
+            !$omp do schedule(static) private(xk)
+            do key=1, sub2_info%ntot
+                xk = keypos(key)
+                sub2_mg(0)%u(key) = sub2_mg(0)%u(key) + gms/sqrt(sum((xk - ds)**2) + eps**2)
+            end do
+            !$omp end do
+        end do
     end if
     !!----- Remove the external part in the interior (ghosts: RAMSES self-gravity)
     if(lext) then
@@ -348,6 +372,20 @@ subroutine sub2_poisson(sind)
         end do
         !$omp end do
     end if
+    !!----- + phi of the satellites inside the box
+    if(lsat) then
+        do s=1, sub2_nsat
+            if(sub2_sathost(s) /= sub2_array(sind)%sink_id .or. .not. sub2_satin(s)) cycle
+            call sat_point(s, js, ds, gms)
+            if(js < 1) cycle
+            !$omp do schedule(static) private(xk)
+            do key=1, sub2_info%ntot
+                xk = keypos(key)
+                sub2_array(sind)%phi(key) = sub2_array(sind)%phi(key) - gms/sqrt(sum((xk - ds)**2) + eps**2)
+            end do
+            !$omp end do
+        end do
+    end if
     !!----- + phi_ext (all keys)
     if(lext) then
         !$omp do schedule(static)
@@ -370,6 +408,29 @@ subroutine sub2_poisson(sind)
     end if
     !$omp end master
 
+contains
+    !! Satellite s: sink index (0: gone), offset from the host (nearest image), G m
+    subroutine sat_point(ks, jj, dd, gg)
+        integer, intent(in) :: ks
+        integer, intent(out) :: jj
+        real(sub2_dp), dimension(1:3), intent(out) :: dd
+        real(sub2_dp), intent(out) :: gg
+        jj = sub2_sink_index(sub2_satid(ks))
+        dd = 0.0D0
+        gg = 0.0D0
+        if(jj < 1) return
+        dd = sub2_satx(:,ks) - sub2_sinkarray(sub2_array(sind)%sink_ind)%sink_pos
+        dd = dd - sub2_ramparam%boxlen*nint(dd/sub2_ramparam%boxlen)
+        gg = sub2_ramparam%factG*sub2_sinkarray(jj)%sink_mass
+    end subroutine sat_point
+    !! Centre of key kk relative to the grid centre
+    function keypos(kk) result(xp)
+        integer, intent(in) :: kk
+        real(sub2_dp), dimension(1:3) :: xp
+        xp(1) = (dble(sub2_key1tox(kk)) - 0.5D0)*sub2_info%dx - 0.5D0*sub2_info%boxlen
+        xp(2) = (dble(sub2_key1toy(kk)) - 0.5D0)*sub2_info%dx - 0.5D0*sub2_info%boxlen
+        xp(3) = (dble(sub2_key1toz(kk)) - 0.5D0)*sub2_info%dx - 0.5D0*sub2_info%boxlen
+    end function keypos
 end subroutine sub2_poisson
 !################################################################
 !################################################################

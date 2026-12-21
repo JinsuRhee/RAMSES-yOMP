@@ -8,6 +8,7 @@ subroutine create_sink
   use hydro_commons
   use cooling_module, ONLY: rhoc, mH
   use mpi_mod
+  use sub2_commons, only: sub2_on    ! SUB2
   implicit none
   !-------------------------------------------------------------------------------
   ! Description: This subroutine create sink particle in cells where some density
@@ -45,6 +46,8 @@ subroutine create_sink
 
   ! update sink position before merging sinks and creating clouds
   call update_sink_position_velocity
+  ! SUB2 nbody satellites: back on their SUB2 orbit (sub2mod/sub2_sink.f90)
+  if(sub2_on)call sub2_nbody_fixsink
 
   ! Merge sink using FOF
   call merge_sink(1)

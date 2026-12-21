@@ -48,6 +48,21 @@ references). Updated 2026-12-06.
     inside a grid.
 - **Passive scalars** as grid variables: metallicity, dust bins, AGN ejecta markers.
   Only the needed ones, because of cost.
+- **Sink mergers, `sub2_merge = 'nbody'`** (stage 2 done: hand-off, orbit, grid gravity)
+  - Stage 3: accretion and AGN feedback of the satellites inside the host grid
+    (general accretion routine for any point in the grid); their stored AGN energy
+    (`sub2_satfb`) is only released at absorption for now.
+  - Stage 4: below `sub2_merge_rbin`, a sub-grid binary (hardening by stars and gas, GW
+    emission) instead of the immediate absorption.
+  - Analytic dynamical friction from unresolved stars / dark matter (Chandrasekhar).
+  - The host does not get the reaction to the unsoftened satellite force (order q).
+  - Satellites are not written to the restart: after a restart they are handed off
+    again from `xsink`, `vsink` (stored AGN energy lost).
+  - livebc: the RAMSES ghosts hold the softened satellite potential (split, mass and
+    sink bc remove its cloud from E).
+  - A satellite does not interact with sinks other than its host.
+  - RAMSES moves the satellite cloud on its own orbit between coarse steps (it is
+    re-created on the SUB2 orbit at each coarse step).
 - **Later**
   - Gas drag on the sink.
   - Seed mass of new sinks.

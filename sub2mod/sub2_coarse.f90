@@ -7,6 +7,7 @@ subroutine sub2_coarse()
     integer, dimension(:), allocatable :: hash_head, hash_next
     integer, dimension(:), allocatable :: imatch    !! (1:indend) index in sub2_sinkarray, -1 : remove
     integer, dimension(:), allocatable :: owner     !! (1:nsink)  owner rank of each sink, 0 : new sink
+    logical, dimension(:), allocatable :: issat     !! (1:nsink)  nbody satellite (no grid)
 
     !!----- Run log: summary of the fine steps since the last coarse step (collective;
     !!   sub2_nfine is the same on every rank)
@@ -26,6 +27,8 @@ subroutine sub2_coarse()
     !!   before this call); a sink still in the list gets a grid again below and is
     !!   checked again at the next fine step (sub2_merge_check)
     sub2_nmrg = 0
+    !! nbody satellites whose sink or host is gone leave the list (they get a grid below)
+    call sub2_sat_prune()
 
     !!----- Match the updated sink list with
     !!   imatch(i) : sub2_array(i) on this rank       -> index in sub2_sinkarray, -1 : sink gone, remove
@@ -96,11 +99,18 @@ subroutine sub2_coarse()
         if(owner(j) > 0) sub2_task_load(owner(j)) = sub2_task_load(owner(j)) + 1
     end do
 
+    !! nbody satellites have no grid (owner stays 0)
+    allocate(issat(1:max(nsink,1)))
+    issat = .false.
+    do j=1, nsink
+        issat(j) = any(sub2_satid(1:sub2_nsat) == sub2_sinkarray(j)%sink_id)
+    end do
+
     !! Host cell values of the new sinks (collective, all ranks)
-    call sub2_get_hostcell(owner(1:nsink) == 0, nsink)
+    call sub2_get_hostcell(owner(1:nsink) == 0 .and. .not. issat(1:nsink), nsink)
 
     do j=1, nsink
-        if(owner(j) > 0) cycle
+        if(owner(j) > 0 .or. issat(j)) cycle
         irank = minloc(sub2_task_load, dim=1)
         owner(j) = irank
         sub2_task_load(irank) = sub2_task_load(irank) + 1

@@ -201,6 +201,21 @@ end subroutine
 !################################################################
 !################################################################
 !################################################################
+!! Position and velocity of sink isink set by SUB2 (nbody satellites, sub2_nbody_step).
+!! The sink arrays are replicated: every rank writes the same values.
+subroutine sub2_setsink(isink, x, v)
+    use amr_commons, only: ndim
+    use pm_commons, only: xsink, vsink
+    implicit none
+    integer, intent(in) :: isink
+    real(kind=8), dimension(1:3), intent(in) :: x, v
+    xsink(isink,1:ndim) = x(1:ndim)
+    vsink(isink,1:ndim) = v(1:ndim)
+end subroutine sub2_setsink
+!################################################################
+!################################################################
+!################################################################
+!################################################################
 !! Host cell (leaf cell containing the sink) of the flagged sinks.
 !!   Fills sub2_sinkarray(j)%cell_u for every j with
 !!   isflag(j) = .true.  (RAMSES uold: rho, rho*vx, rho*vy, rho*vz, E)
@@ -902,13 +917,14 @@ subroutine sub2_get_pdens()
 #endif
     implicit none
 
-    integer :: k, b, d
+    integer :: k, b, d, s, js
     integer, dimension(1:nvector) :: ci, cl
     real(dp), dimension(1:nvector,1:3) :: xpos
-    real(dp), dimension(1:3) :: xs, xr
-    real(dp) :: bl, hl, vol, dcl
+    real(dp), dimension(1:3) :: xs, xr, ds
+    real(dp) :: bl, hl, vol, dcl, dsat
     real(dp), dimension(:), allocatable :: buf
     real(kind=8), external :: sub2_cloud_mass
+    integer, external :: sub2_sink_index
 #ifndef WITHOUTMPI
     integer :: info
     real(dp), dimension(:), allocatable :: buf_all
@@ -934,7 +950,17 @@ subroutine sub2_get_pdens()
             call get_cell_index(ci, cl, xpos, nlevelmax, 1)
             if(cpu_map(ci(1)) /= myid .or. cl(1) /= nlevelmax) cycle
             dcl = sub2_cloud_mass(sub2_sinkarray(k)%sink_mass, xr)/vol
-            buf(16*(k-1)+b)   = max(rho(ci(1)) - uold(ci(1),1) - dcl, 0.0D0)
+            !! nbody satellites inside this box: the grid has them as points (sub2_poisson)
+            dsat = 0.0D0
+            do s=1, sub2_nsat
+                if(sub2_sathost(s) /= sub2_sinkarray(k)%sink_id .or. .not. sub2_satin(s)) cycle
+                js = sub2_sink_index(sub2_satid(s))
+                if(js < 1) cycle
+                ds = sub2_satx(:,s) - xs
+                ds = ds - boxlen*nint(ds/boxlen)
+                dsat = dsat + sub2_cloud_mass(sub2_sinkarray(js)%sink_mass, xr - ds)/vol
+            end do
+            buf(16*(k-1)+b)   = max(rho(ci(1)) - uold(ci(1),1) - dcl - dsat, 0.0D0)
             buf(16*(k-1)+8+b) = dcl
         end do
     end do
@@ -951,6 +977,62 @@ subroutine sub2_get_pdens()
     deallocate(buf)
 
 end subroutine sub2_get_pdens
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! RAMSES acceleration field f without the external analytic part (force_fine adds it
+!! for gravity_type < 0; removed per cell as in sub2_get_bccells) at the positions
+!! x(:,1:n), CIC on the finest cells (as move_fine / synchro_fine for the central cloud
+!! particle); a leaf cell coarser than the finest level gives its own f. The caller adds
+!! the external part at x itself (CIC of a cusp at a cell centre would halve it).
+!! The cells live on the rank of their domain: each rank adds its own, one
+!! MPI_ALLREDUCE. COLLECTIVE (sub2_nbody_step). 0 without gravity.
+subroutine sub2_get_fsat(n, x, fs)
+    use amr_commons
+    use poisson_commons, only: f
+    use sub2_commons
+#ifndef WITHOUTMPI
+    use mpi_mod
+#endif
+    implicit none
+    integer, intent(in) :: n
+    real(dp), dimension(1:3,1:n), intent(in) :: x
+    real(dp), dimension(1:3,1:n), intent(out) :: fs
+    integer :: k, b, d
+    integer, dimension(1:nvector) :: ci, cl
+    real(dp), dimension(1:nvector,1:3) :: xpos
+    real(dp) :: bl, hl, w, pe
+    real(dp), dimension(1:3) :: ge
+#ifndef WITHOUTMPI
+    integer :: info
+    real(dp), dimension(1:3,1:n) :: fall
+#endif
+    fs = 0.0D0
+    if(n < 1 .or. .not. allocated(f)) return
+    bl = sub2_info%boxlen
+    hl = 0.5D0*bl
+    do k=1, n
+        do b=1, 8
+            w = 1.0D0
+            do d=1, 3
+                xpos(1,d) = (dble(floor((x(d,k) - hl)/bl) + ibits(b-1, d-1, 1)) + 0.5D0)*bl
+                w = w*max(1.0D0 - abs(xpos(1,d) - x(d,k))/bl, 0.0D0)
+            end do
+            xpos(1,1:3) = modulo(xpos(1,1:3), boxlen)
+            call get_cell_index(ci, cl, xpos, nlevelmax, 1)
+            if(cpu_map(ci(1)) /= myid) cycle
+            ge = 0.0D0
+            if(sub2_ramparam%ext_type /= 0) call sub2_extpot(sub2_ramparam%ext_type, sub2_ramparam%ext_par, &
+                & sub2_ramparam%boxlen, xpos(1,1:3), pe, ge)
+            fs(1:ndim,k) = fs(1:ndim,k) + w*(f(ci(1),1:ndim) - ge(1:ndim))
+        end do
+    end do
+#ifndef WITHOUTMPI
+    call MPI_ALLREDUCE(fs, fall, 3*n, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, info)
+    fs = fall
+#endif
+end subroutine sub2_get_fsat
 !################################################################
 !################################################################
 !################################################################

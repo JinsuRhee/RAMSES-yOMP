@@ -229,10 +229,29 @@ module sub2_commons
     !!   sub2_mrgid(i), sub2_mrgroot(i), i <= sub2_nmrg: sink sub2_mrgid(i) was absorbed
     !!   in this coarse step by sink sub2_mrgroot(i) (the main sink of its group);
     !!   RAMSES merge_sink merges them at the next coarse step, sub2_coarse clears the list
-    integer, parameter :: sub2_mrg_ramses = 0, sub2_mrg_inherit = 1
+    integer, parameter :: sub2_mrg_ramses = 0, sub2_mrg_inherit = 1, sub2_mrg_nbody = 2
     integer :: sub2_mrg_mode = sub2_mrg_inherit
     integer :: sub2_nmrg = 0
     integer, dimension(:), allocatable :: sub2_mrgid, sub2_mrgroot
+
+    !!----- nbody satellites (sub2_merge = 'nbody', sub2_merge.f90): companion sinks
+    !!   without a grid whose orbit around their host (main sink with a grid) SUB2
+    !!   integrates. Replicated on every rank (same decisions everywhere), except
+    !!   sub2_satdp / sub2_satinp (owner rank of the host grid, set by sub2_poisson).
+    !!   s <= sub2_nsat:
+    !!     sub2_satid(s), sub2_sathost(s) : sink id of the satellite and of its host
+    !!     sub2_satx(:,s), sub2_satv(:,s) : position, velocity (SUB2 orbit, at the last
+    !!                                      sub2_fine_update)
+    !!     sub2_satfb(:,s)  : stored AGN energy of its former grid (fb_ewait, fb_esave,
+    !!                        fb_ejet, fb_mjet, fb_mdef), released by the host at absorption
+    !!     sub2_satin(s)    : inside the host grid box (point mass of the grid gravity)
+    !!     sub2_satdp(:,s), sub2_satinp(s) : offset from the host and inside flag used by
+    !!                        the last Poisson solve of the host grid
+    integer :: sub2_nsat = 0
+    integer, dimension(:), allocatable :: sub2_satid, sub2_sathost
+    real(sub2_dp), dimension(:,:), allocatable :: sub2_satx, sub2_satv, sub2_satfb, sub2_satdp
+    logical, dimension(:), allocatable :: sub2_satin, sub2_satinp
+    real(sub2_dp) :: sub2_nbody_qmax = 0.1D0, sub2_nbody_rbin = 2.0D0, sub2_nbody_eps = 1.0D0
 
     !!----- Sink arrays
     integer, parameter :: sub2_ncellvar = 5      !! host cell variables (RAMSES 3D: rho, rho*vx, rho*vy, rho*vz, E)

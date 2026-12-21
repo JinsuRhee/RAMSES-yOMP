@@ -361,9 +361,27 @@ module sub2_parameters
     !!              next coarse step merge_sink adds its mass, momentum, spin, dMsmbh and
     !!              Esave to the main sink, which keeps its position (the main grid does
     !!              not jump to the centre of mass; momentum is kept).
+    !!   'nbody'  : as 'inherit', but a companion with q = m_c/m_main <= sub2_merge_qmax is
+    !!              handed to SUB2 instead (satellite): its grid is removed (stored AGN
+    !!              energy kept with it), it stays a RAMSES sink and SUB2 integrates its
+    !!              orbit at every fine step (position and velocity written back to
+    !!              RAMSES, whose cloud is re-created there at every coarse step):
+    !!                outside the host grid box: the RAMSES acceleration of its cloud
+    !!                  (vsink change) minus the RAMSES force of the host on it (CIC point
+    !!                  on the lattice Green function, 4th-order gradient, cloud mean)
+    !!                  plus the Newtonian force of the host;
+    !!                inside: -grad phi of the host grid (gas, boundary, external) plus the
+    !!                  host as a Plummer point (softening sub2_merge_eps cells); the grid
+    !!                  gas feels the satellite as a Plummer point (its RAMSES cloud is
+    !!                  removed from the grid source and, split/mass/sink bc, from E).
+    !!              It neither accretes nor feeds back yet (RAMSES skips it). Within
+    !!              sub2_merge_rbin SUB2 cells of the host it is absorbed as 'inherit'.
     !!   'ramses' : RAMSES merge_sink as without SUB2 (rmerge dx_min, centre of mass;
     !!              grids may overlap: comparison only)
     character(len=8) ::sub2_merge = 'inherit'
+    real(kind(1.0D0)) ::sub2_merge_qmax = 0.1D0     ! nbody: largest mass ratio handed to SUB2
+    real(kind(1.0D0)) ::sub2_merge_rbin = 2.0D0     ! nbody: absorption radius (SUB2 cells)
+    real(kind(1.0D0)) ::sub2_merge_eps  = 1.0D0     ! nbody: Plummer softening (SUB2 cells)
 
     !! Root of the restart outputs: files are read from
     !!   <sub2_restart_dir>output_XXXXX/[group_YYYYY/]   (RAMSES layout)
@@ -383,6 +401,7 @@ module sub2_parameters
         & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, sub2_jet_rcells, &
         & sub2_agn_xfloor, sub2_agn_eff_t, sub2_agn_eff_k, sub2_agn_tagn, sub2_agn_t2max, sub2_agn_fek, &
         & sub2_agn_mload, sub2_agn_jetfrac, sub2_agn_eps, sub2_agn_mad, sub2_agn_jaxis, sub2_agn_jvec, sub2_agn_msrc, &
-        & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax, sub2_merge
+        & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax, sub2_merge, &
+        & sub2_merge_qmax, sub2_merge_rbin, sub2_merge_eps
 
 end module sub2_parameters

@@ -7,6 +7,10 @@
 !!   sub2_spin_mass(dm)    : adds the black-hole mass it gained through SUB2 since the
 !!                           last grow_bondi to the mass growspin uses (dMsmbh_all)
 !!   sub2_merge_root(isink): merge_sink with SUB2 mergers: the sink that absorbed it
+!!   sub2_is_sat(isink)    : nbody satellite (SUB2 moves it; no grid, no accretion yet)
+!!   sub2_nbody_fixsink    : create_sink, after update_sink_position_velocity: the
+!!                           satellites back on their SUB2 orbit before their cloud is
+!!                           re-created
 !! and amr_step calls, at nlevelmax:
 !!   sub2_sync_flag    before godunov_fine (cells of the exchange get a slot)
 !!   sub2_sync_cells   after set_uold (transport exchange, sub2_active)
@@ -51,10 +55,10 @@ logical function sub2_has_grid(isink)
   integer,intent(in)::isink
   integer::k
   integer,external::sub2_acc_entry
-  logical,external::sub2_absorbed
+  logical,external::sub2_absorbed, sub2_is_sat
   sub2_has_grid=.false.
   if(.not.sub2_on .or. sub2_acc_mode==sub2_acc_none)return
-  if(sub2_absorbed(isink))then
+  if(sub2_absorbed(isink) .or. sub2_is_sat(isink))then
      sub2_has_grid=.true.
      return
   end if
@@ -100,14 +104,56 @@ end function sub2_merge_root
 !################################################################
 !################################################################
 !################################################################
+!! Sink isink is an nbody satellite (sub2_merge = 'nbody', sub2_merge.f90)
+logical function sub2_is_sat(isink)
+  use pm_commons, only: idsink
+  use sub2_commons, only: sub2_on, sub2_nsat, sub2_satid
+  implicit none
+  integer,intent(in)::isink
+  sub2_is_sat=.false.
+  if(.not.sub2_on .or. sub2_nsat==0)return
+  sub2_is_sat=any(sub2_satid(1:sub2_nsat)==idsink(isink))
+end function sub2_is_sat
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! create_sink, after update_sink_position_velocity (which takes the RAMSES cloud mean):
+!! the nbody satellites back on their SUB2 orbit, drifted to the end of the fine step
+!! (x + v dt, dt = sub2_dtlast), before create_cloud_from_sink re-creates their cloud
+!! there with velocity v
+subroutine sub2_nbody_fixsink
+  use amr_commons, only: ndim
+  use pm_commons, only: nsink, idsink, xsink, vsink
+  use sub2_commons
+  implicit none
+  integer::s, i
+  real(kind=8),dimension(1:3)::x
+  if(.not.sub2_on .or. sub2_nsat==0)return
+  do s=1,sub2_nsat
+     do i=1,nsink
+        if(idsink(i)/=sub2_satid(s))cycle
+        x = modulo(sub2_satx(:,s) + sub2_satv(:,s)*sub2_dtlast, sub2_ramparam%boxlen)
+        xsink(i,1:ndim) = x(1:ndim)
+        vsink(i,1:ndim) = sub2_satv(1:ndim,s)
+        exit
+     end do
+  end do
+end subroutine sub2_nbody_fixsink
+!################################################################
+!################################################################
+!################################################################
+!################################################################
 !! Accretion rate of the grid of sink isink (mean of its last fine step)
 real(kind=8) function sub2_grid_mdot(isink)
   use sub2_commons, only: sub2_accmdot
   implicit none
   integer,intent(in)::isink
   integer,external::sub2_acc_entry
+  logical,external::sub2_is_sat
   integer::k
   sub2_grid_mdot=0d0
+  if(sub2_is_sat(isink))return
   k=sub2_acc_entry(isink)
   if(k>0)sub2_grid_mdot=sub2_accmdot(k)
 end function sub2_grid_mdot

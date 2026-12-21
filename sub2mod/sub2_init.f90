@@ -276,7 +276,7 @@ subroutine sub2_init
 
     !!----- Poisson solver levels and work space
     call sub2_poisson_init()
-    if(sub2_bc_issplit) call sub2_lgf_init()
+    if(sub2_bc_issplit .or. sub2_mrg_mode == sub2_mrg_nbody) call sub2_lgf_init()
 
     !!----- Allocate main array
     allocate(sub2_array(1:sub2_ramparam%nsinkmax))
@@ -286,6 +286,14 @@ subroutine sub2_init
     !!----- Sink mergers of the coarse step (sub2_merge_check)
     allocate(sub2_mrgid(1:sub2_ramparam%nsinkmax), sub2_mrgroot(1:sub2_ramparam%nsinkmax))
     sub2_nmrg = 0
+    !! nbody satellites
+    allocate(sub2_satid(1:sub2_ramparam%nsinkmax), sub2_sathost(1:sub2_ramparam%nsinkmax))
+    allocate(sub2_satx(1:3,1:sub2_ramparam%nsinkmax), sub2_satv(1:3,1:sub2_ramparam%nsinkmax))
+    allocate(sub2_satfb(1:5,1:sub2_ramparam%nsinkmax))
+    allocate(sub2_satdp(1:3,1:sub2_ramparam%nsinkmax))
+    allocate(sub2_satin(1:sub2_ramparam%nsinkmax), sub2_satinp(1:sub2_ramparam%nsinkmax))
+    sub2_nsat = 0
+    sub2_satin = .false.;  sub2_satinp = .false.;  sub2_satdp = 0.0D0
 
     !!----- Accretion hand-over list (sub2_acc_handover)
     allocate(sub2_accid(1:sub2_ramparam%nsinkmax))
@@ -370,6 +378,9 @@ subroutine sub2_deinit()
     if(allocated(sub2_sinkarray)) deallocate(sub2_sinkarray)
     if(allocated(sub2_accid)) deallocate(sub2_accid)
     if(allocated(sub2_mrgid)) deallocate(sub2_mrgid, sub2_mrgroot)
+    if(allocated(sub2_satid)) deallocate(sub2_satid, sub2_sathost, sub2_satx, sub2_satv, sub2_satfb, &
+        & sub2_satdp, sub2_satin, sub2_satinp)
+    sub2_nsat = 0
     if(allocated(sub2_acchas)) deallocate(sub2_acchas)
     if(allocated(sub2_accdm)) deallocate(sub2_accdm)
     if(allocated(sub2_accmdot)) deallocate(sub2_accmdot)
@@ -700,13 +711,25 @@ subroutine sub2_init_readparam()
         sub2_mrg_mode = sub2_mrg_inherit
     case('ramses')
         sub2_mrg_mode = sub2_mrg_ramses
+    case('nbody')
+        sub2_mrg_mode = sub2_mrg_nbody
     case default
-        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_merge must be inherit or ramses: '//trim(sub2_merge), &
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_merge must be inherit, nbody or ramses: '//trim(sub2_merge), &
             & 'sub2_init_readparam')
         call sub2_cleanstop()
     end select
+    if(sub2_merge_qmax < 0.0D0 .or. sub2_merge_qmax > 1.0D0 .or. sub2_merge_rbin < 0.0D0 .or. sub2_merge_eps <= 0.0D0) then
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('need 0 <= sub2_merge_qmax <= 1, sub2_merge_rbin >= 0, sub2_merge_eps > 0', &
+            & 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end if
+    sub2_nbody_qmax = sub2_merge_qmax
+    sub2_nbody_rbin = sub2_merge_rbin
+    sub2_nbody_eps  = sub2_merge_eps
     if(sub2_ramparam%myid .eq. 1) write(*,'(3A,1P,E10.3,A,L2)') ' SUB2 merge: ', trim(adjustl(sub2_merge)), &
         & '   rmerge =', sub2_ramparam%rmerge, '   vrel_merge =', sub2_ramparam%vrel_merge
+    if(sub2_mrg_mode == sub2_mrg_nbody .and. sub2_ramparam%myid .eq. 1) write(*,'(A,1P,3(A,E10.3))') ' SUB2 merge nbody:', &
+        & '   q_max =', sub2_nbody_qmax, '   r_bin/dx =', sub2_nbody_rbin, '   eps/dx =', sub2_nbody_eps
 
     select case(trim(adjustl(sub2_visc)))
     case('none')
