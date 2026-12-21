@@ -6,6 +6,7 @@
 !!   sub2_grid_mdot(isink) : its accretion rate of the last fine step (grow_bondi)
 !!   sub2_spin_mass(dm)    : adds the black-hole mass it gained through SUB2 since the
 !!                           last grow_bondi to the mass growspin uses (dMsmbh_all)
+!!   sub2_merge_root(isink): merge_sink with SUB2 mergers: the sink that absorbed it
 !! and amr_step calls, at nlevelmax:
 !!   sub2_sync_flag    before godunov_fine (cells of the exchange get a slot)
 !!   sub2_sync_cells   after set_uold (transport exchange, sub2_active)
@@ -41,18 +42,60 @@ end function sub2_acc_entry
 !################################################################
 !################################################################
 !! The sink isink accretes (and feeds back) inside a SUB2 grid: sub2_accretion /=
-!! 'none' and the sink had a grid at the last hand-over
+!! 'none' and the sink had a grid at the last hand-over, or it was absorbed by another
+!! sink in this coarse step (sub2_merge_check: its grid is gone, it neither accretes nor
+!! feeds back until merge_sink merges it; its rate sub2_grid_mdot is 0)
 logical function sub2_has_grid(isink)
   use sub2_commons, only: sub2_on, sub2_acc_mode, sub2_acc_none, sub2_acchas
   implicit none
   integer,intent(in)::isink
   integer::k
   integer,external::sub2_acc_entry
+  logical,external::sub2_absorbed
   sub2_has_grid=.false.
   if(.not.sub2_on .or. sub2_acc_mode==sub2_acc_none)return
+  if(sub2_absorbed(isink))then
+     sub2_has_grid=.true.
+     return
+  end if
   k=sub2_acc_entry(isink)
   if(k>0)sub2_has_grid=sub2_acchas(k)
 end function sub2_has_grid
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Sink isink was absorbed by another sink in this coarse step (sub2_merge_check)
+logical function sub2_absorbed(isink)
+  use pm_commons, only: idsink
+  use sub2_commons, only: sub2_on, sub2_nmrg, sub2_mrgid
+  implicit none
+  integer,intent(in)::isink
+  sub2_absorbed=.false.
+  if(.not.sub2_on .or. sub2_nmrg==0)return
+  sub2_absorbed=any(sub2_mrgid(1:sub2_nmrg)==idsink(isink))
+end function sub2_absorbed
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! merge_sink with SUB2 mergers (sub2_merge /= 'ramses'): the id of the sink that absorbed
+!! sink isink in this coarse step (sub2_merge_check), else its own id. Two sinks merge
+!! when their roots are the same; the root keeps its id, position and age.
+integer function sub2_merge_root(isink)
+  use pm_commons, only: idsink
+  use sub2_commons, only: sub2_nmrg, sub2_mrgid, sub2_mrgroot
+  implicit none
+  integer,intent(in)::isink
+  integer::k
+  sub2_merge_root=idsink(isink)
+  do k=1,sub2_nmrg
+     if(sub2_mrgid(k)==idsink(isink))then
+        sub2_merge_root=sub2_mrgroot(k)
+        return
+     end if
+  end do
+end function sub2_merge_root
 !################################################################
 !################################################################
 !################################################################
@@ -926,19 +969,27 @@ subroutine sub2_restrict
   ! refined cell). The change replaces what RAMSES computes there with its own gravity
   ! (no deep sink potential) by SUB2; summed in sub2_rsdu. The owners apply it; the
   ! virtual cells are updated later in amr_step.
+  ! A cell that two grids cover in parts (boxes of two sinks within 2 L, sub2_merge)
+  ! takes the changes of both from the same state: (1 - f1 - f2) u + f1 g1 + f2 g2
+  ! (all changes are computed first, then added).
   !------------------------------------------------------------------------
-  integer::isink,k,b,d
+  integer::isink,k,b,d,c
   integer,external::sub2_sync_entry
+  integer,dimension(:,:),allocatable::cia
+  real(dp),dimension(:,:,:),allocatable::dua
   integer,dimension(1:nvector)::ci,cl
   real(dp),dimension(1:nvector,1:3)::xpos
   real(dp)::scale,dxm,vol,f,dens,ekin,eint,emin
-  real(dp),dimension(1:ndim+1)::du
 
   if(.not.sub2_on .or. .not.sub2_active .or. .not.sub2_restrict_on)return
   if(nsink==0)return
   scale=boxlen/dble(icoarse_max-icoarse_min+1)
   dxm=scale*0.5d0**nlevelmax
   vol=dxm**ndim
+  allocate(cia(1:8,1:nsink),dua(1:ndim+1,1:8,1:nsink))
+  cia=0
+  dua=0d0
+  ! 1. changes, from the state before the restriction
   do isink=1,nsink
      k=sub2_sync_entry(isink)
      if(k<=0)cycle
@@ -951,22 +1002,39 @@ subroutine sub2_restrict
         xpos(1,1:3)=modulo(xpos(1,1:3),boxlen)
         call get_cell_index(ci,cl,xpos,nlevelmax,1)
         if(cpu_map(ci(1))/=myid .or. cl(1)/=nlevelmax)cycle
+        cia(b,isink)=ci(1)
         dens=uold(ci(1),1)
-        du(1:ndim)=f*(dens*sub2_synst(2:ndim+1,b,k)/sub2_synst(1,b,k)-uold(ci(1),2:ndim+1))
-        du(ndim+1)=f*(dens*sub2_synst(5,b,k)/sub2_synst(1,b,k)-uold(ci(1),ndim+2))
-        uold(ci(1),2:ndim+2)=uold(ci(1),2:ndim+2)+du
-        ekin=0.5d0*sum(uold(ci(1),2:ndim+1)**2)/dens
-        eint=uold(ci(1),ndim+2)-ekin
+        dua(1:ndim,b,isink)=f*(dens*sub2_synst(2:ndim+1,b,k)/sub2_synst(1,b,k)-uold(ci(1),2:ndim+1))
+        dua(ndim+1,b,isink)=f*(dens*sub2_synst(5,b,k)/sub2_synst(1,b,k)-uold(ci(1),ndim+2))
+     end do
+  end do
+  ! 2. add them
+  do isink=1,nsink
+     do b=1,8
+        c=cia(b,isink)
+        if(c==0)cycle
+        uold(c,2:ndim+2)=uold(c,2:ndim+2)+dua(:,b,isink)
+        sub2_rsdu(1:ndim)=sub2_rsdu(1:ndim)+dua(1:ndim,b,isink)*vol
+        sub2_rsdu(4)=sub2_rsdu(4)+dua(ndim+1,b,isink)*vol
+     end do
+  end do
+  ! 3. internal energy floor
+  do isink=1,nsink
+     do b=1,8
+        c=cia(b,isink)
+        if(c==0)cycle
+        dens=uold(c,1)
+        ekin=0.5d0*sum(uold(c,2:ndim+1)**2)/dens
+        eint=uold(c,ndim+2)-ekin
         emin=dens*smallc**2/gamma/(gamma-1d0)
         if(eint<emin)then
            write(*,'(a,i8)')' SUBSUB sub2_restrict: internal energy floor, sink',idsink(isink)
-           du(ndim+1)=du(ndim+1)+ekin+emin-uold(ci(1),ndim+2)
-           uold(ci(1),ndim+2)=ekin+emin
+           sub2_rsdu(4)=sub2_rsdu(4)+(ekin+emin-uold(c,ndim+2))*vol
+           uold(c,ndim+2)=ekin+emin
         end if
-        sub2_rsdu(1:ndim)=sub2_rsdu(1:ndim)+du(1:ndim)*vol
-        sub2_rsdu(4)=sub2_rsdu(4)+du(ndim+1)*vol
      end do
   end do
+  deallocate(cia,dua)
 end subroutine sub2_restrict
 !################################################################
 !################################################################

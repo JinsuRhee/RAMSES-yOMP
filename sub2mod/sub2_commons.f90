@@ -182,6 +182,8 @@ module sub2_commons
         integer :: ncpu
         integer :: iogroupsizerep               !! RAMSES IOGROUPSIZEREP (group_ folders of the outputs)
         integer :: ir_cloud                     !! RAMSES ir_cloud: sink cloud radius in units of dx_min
+        real(sub2_dp) :: rmerge = 1.0D0         !! RAMSES rmerge: merger distance in units of dx_min
+        logical :: vrel_merge = .true.          !! RAMSES vrel_merge: mergers need a bound pair
         logical :: point_mass_sink = .false.    !! RAMSES point_mass_sink (&SMBH_PARAMS): the central cloud
                                                 !! particle deposits the whole sink mass (CIC at the sink),
                                                 !! the others none (pm/rho_fine.f90)
@@ -222,6 +224,15 @@ module sub2_commons
         real(sub2_dp), dimension(1:3) :: jvec = (/0.0D0, 0.0D0, 1.0D0/)
     end type sub2_agntype
     type(sub2_agntype) :: sub2_agn
+
+    !!----- Sink mergers (sub2_merge, sub2_merge.f90)
+    !!   sub2_mrgid(i), sub2_mrgroot(i), i <= sub2_nmrg: sink sub2_mrgid(i) was absorbed
+    !!   in this coarse step by sink sub2_mrgroot(i) (the main sink of its group);
+    !!   RAMSES merge_sink merges them at the next coarse step, sub2_coarse clears the list
+    integer, parameter :: sub2_mrg_ramses = 0, sub2_mrg_inherit = 1
+    integer :: sub2_mrg_mode = sub2_mrg_inherit
+    integer :: sub2_nmrg = 0
+    integer, dimension(:), allocatable :: sub2_mrgid, sub2_mrgroot
 
     !!----- Sink arrays
     integer, parameter :: sub2_ncellvar = 5      !! host cell variables (RAMSES 3D: rho, rho*vx, rho*vy, rho*vz, E)

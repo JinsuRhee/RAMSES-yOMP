@@ -100,10 +100,13 @@ subroutine sub2_restart_read()
     sub2_task_load = 0
     if(ncpu_old == ncpu) then
         do j=1, ntask
+            !! owner 0: a sink absorbed before the output (sub2_merge_check), no grid
+            if(sub2_task_rank(j) < 1) cycle
             sub2_task_load(sub2_task_rank(j)) = sub2_task_load(sub2_task_rank(j)) + 1
         end do
     else
         do j=1, ntask
+            if(sub2_task_rank(j) < 1) cycle
             irank = minloc(sub2_task_load, dim=1)
             sub2_task_rank(j) = irank
             sub2_task_load(irank) = sub2_task_load(irank) + 1

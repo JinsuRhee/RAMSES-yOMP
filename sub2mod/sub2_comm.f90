@@ -54,6 +54,8 @@ subroutine sub2_init_inherit()
     sub2_ramparam%nsinkmax = nsinkmax
     sub2_ramparam%ir_cloud = ir_cloud
     sub2_ramparam%point_mass_sink = point_mass_sink     !! amr_parameters (&SMBH_PARAMS)
+    sub2_ramparam%rmerge     = rmerge                   !! amr_parameters (sink mergers)
+    sub2_ramparam%vrel_merge = vrel_merge
 
     !! From hydro_commons (hydro_parameters): EOS, floors
     sub2_ramparam%gamma = gamma
@@ -425,6 +427,11 @@ subroutine sub2_get_bccells()
     !! Send buffer ordered by destination rank, then by sink
     do isink=1, nsink
         iown(isink) = sub2_task_rank(isink)        !! sink index = task index (sub2_coarse)
+        !! no grid (absorbed in this coarse step, sub2_merge_check): no cells
+        if(iown(isink) < 1) then
+            iown(isink) = 1
+            ncount(isink) = 0
+        end if
     end do
     scnt = 0
     do isink=1, nsink

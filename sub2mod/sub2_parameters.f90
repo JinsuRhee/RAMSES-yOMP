@@ -347,6 +347,24 @@ module sub2_parameters
     real(kind(1.0D0)) ::sub2_visc_vsup  = 0.0D0     ! 0: everywhere
     integer ::sub2_visc_nmax = 10                   ! viscous steps per hydro sub-step (>= 1)
 
+    !! Sink mergers (sub2_merge.f90). With sub2_on, RAMSES merge_sink only carries out the
+    !! mergers SUB2 has decided (its own criterion is off):
+    !!   'inherit': checked at every fine step (sinks move at every fine step). A pair
+    !!              merges when the boxes of their grids would overlap (max_d |x_d| <
+    !!              box length: forced, also an unbound pair; overlapping grids would hold
+    !!              the same gas twice) or when it is within rmerge dx_min and bound
+    !!              (vrel_merge: 1/2 mu v_rel^2 < G m1 m2/r). The lighter sink (companion)
+    !!              is absorbed at once: its grid is removed (its gas is in the RAMSES
+    !!              cells since the last restriction), its stored AGN energy (fb_ewait,
+    !!              fb_esave, fb_ejet, fb_mjet, fb_mdef) goes to the grid of the heavier
+    !!              sink (main), and RAMSES skips its accretion and AGN feedback. At the
+    !!              next coarse step merge_sink adds its mass, momentum, spin, dMsmbh and
+    !!              Esave to the main sink, which keeps its position (the main grid does
+    !!              not jump to the centre of mass; momentum is kept).
+    !!   'ramses' : RAMSES merge_sink as without SUB2 (rmerge dx_min, centre of mass;
+    !!              grids may overlap: comparison only)
+    character(len=8) ::sub2_merge = 'inherit'
+
     !! Root of the restart outputs: files are read from
     !!   <sub2_restart_dir>output_XXXXX/[group_YYYYY/]   (RAMSES layout)
     !! '' = working directory, as RAMSES. Must end with '/' when not empty.
@@ -365,6 +383,6 @@ module sub2_parameters
         & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, sub2_jet_rcells, &
         & sub2_agn_xfloor, sub2_agn_eff_t, sub2_agn_eff_k, sub2_agn_tagn, sub2_agn_t2max, sub2_agn_fek, &
         & sub2_agn_mload, sub2_agn_jetfrac, sub2_agn_eps, sub2_agn_mad, sub2_agn_jaxis, sub2_agn_jvec, sub2_agn_msrc, &
-        & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax
+        & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax, sub2_merge
 
 end module sub2_parameters

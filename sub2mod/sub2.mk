@@ -9,7 +9,7 @@
 #############################################################################
 SUB2_MODOBJ    = sub2_parameters.o sub2_commons.o
 SUB2_COREOBJ   = sub2_comm.o sub2_util.o sub2_grid.o sub2_io.o sub2_fine_potential.o \
-                 sub2_godunov.o sub2_visc.o sub2_fine_compute.o sub2_fine_active.o sub2_fine.o \
+                 sub2_godunov.o sub2_visc.o sub2_fine_compute.o sub2_fine_active.o sub2_merge.o sub2_fine.o \
                  sub2_coarse.o sub2_init.o
 SUB2_RAMSESOBJ = sub2_sink.o
 # RAMSES files that use the module sub2_commons (see RAMSES_CHANGES.md)

@@ -22,6 +22,11 @@ subroutine sub2_coarse()
     !!----- Synchronize sink array
     call sub2_updatesink()
 
+    !!----- Sink mergers of the last coarse step: done by RAMSES merge_sink (create_sink,
+    !!   before this call); a sink still in the list gets a grid again below and is
+    !!   checked again at the next fine step (sub2_merge_check)
+    sub2_nmrg = 0
+
     !!----- Match the updated sink list with
     !!   imatch(i) : sub2_array(i) on this rank       -> index in sub2_sinkarray, -1 : sink gone, remove
     !!   owner(j)  : task controller (all ranks)      -> owner rank of sink j,     0 : new sink

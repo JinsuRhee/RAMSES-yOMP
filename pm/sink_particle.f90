@@ -901,6 +901,7 @@ subroutine merge_sink(ilevel)
   use amr_commons
   use cooling_module, ONLY: rhoc, mH, twopi
   use mpi_mod
+  use sub2_commons, only: sub2_on, sub2_mrg_mode, sub2_mrg_ramses   ! SUB2
   implicit none
   integer::ilevel
   !------------------------------------------------------------------------
@@ -929,12 +930,19 @@ subroutine merge_sink(ilevel)
   ! MC Tracer
   integer :: isink_new, isink_old
 
+  ! SUB2 (sub2_merge /= 'ramses'): only the mergers SUB2 decided (sub2_merge_check):
+  ! sinks of the same root merge, the root keeps its id, age and position
+  logical :: sub2_mrg
+  integer, external :: sub2_merge_root
+  integer, dimension(:), allocatable :: imain
+
   pi=twopi/2.0d0
   factG=1d0
   if(cosmo)factG=3d0/8d0/pi*omega_m*aexp
 
   ! Conversion factor from user units to cgs units
   call units(scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
+  sub2_mrg = sub2_on .and. sub2_mrg_mode /= sub2_mrg_ramses   ! SUB2
 
   if(numbtot(1,ilevel)==0)return
   if(nsink==0)return
@@ -1009,7 +1017,17 @@ subroutine merge_sink(ilevel)
         rr=zz**2+rr
 #endif
  ! Uncomment this line if you want a criterion based on escape velocity
-        if(rr.le.rmerge**2.*dx_min2)then
+        if(sub2_mrg)then
+           ! SUB2: the pair merges when SUB2 absorbed one into the other
+           if(sub2_merge_root(indx)==sub2_merge_root(gndx))then
+              ifirst=ifirst+1
+              gsink(indx)=igrp
+           else
+              psink(ifirst)=psink(ilast)
+              psink(ilast)=indx
+              ilast=ilast-1
+           endif
+        else if(rr.le.rmerge**2.*dx_min2)then
            if(vrel_merge)then
               egrav=msink(indx)*msink(gndx)/(rr+tiny(0.d0))*factG
               uxcom=(msink(indx)*vsink(indx,1)+msink(gndx)*vsink(gndx,1))/(msink(indx)+msink(gndx))
@@ -1069,6 +1087,8 @@ subroutine merge_sink(ilevel)
   do isink=1,nsink
      rank_old(isink)=0; idsink_old(isink)=0; tsink_old(isink)=0
   end do
+  allocate(imain(1:nsink))   ! SUB2: index of the root of each group
+  imain=0
 
   ! Particles dynamical friction (HP)
   if (drag_part) then
@@ -1289,6 +1309,9 @@ subroutine merge_sink(ilevel)
      end if
      !/Particles dynamical friction (HP)
 
+     if(sub2_mrg)then   ! SUB2
+        if(sub2_merge_root(isink)==idsink(isink))imain(igrp)=isink
+     end if
      msink_new (igrp)=msink_new (igrp)+msink (isink)
      dMsmbh_new(igrp)=dMsmbh_new(igrp)+dMsmbh(isink)
      Esave_new (igrp)=Esave_new (igrp)+Esave (isink)
@@ -1340,6 +1363,18 @@ subroutine merge_sink(ilevel)
      vsink_new(isink,3)=vsink_new(isink,3)/msink_new(isink)
 #endif
   end do
+  ! SUB2: the root keeps its id, age and position (its grid does not jump to the
+  ! centre of mass); the velocity above keeps the momentum
+  if(sub2_mrg)then
+!$omp do
+     do isink=1,new_sink
+        if(imain(isink)>0)then
+           xsink_new(isink,1:ndim)=xsink(imain(isink),1:ndim)
+           idsink_new(isink)=idsink(imain(isink))
+           tsink_new(isink)=tsink(imain(isink))
+        end if
+     end do
+  end if
 !$omp do
   do isink=1,nsink
      msink (isink)=msink_new (isink)
@@ -1395,6 +1430,7 @@ subroutine merge_sink(ilevel)
   enddo
 !$omp end parallel
   deallocate(rank_old,idsink_old,tsink_old)
+  deallocate(imain)   ! SUB2
 
   !-----------------------------------------------------
   ! Remove sink particles that are part of a FOF group.

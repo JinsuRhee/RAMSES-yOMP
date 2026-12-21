@@ -283,6 +283,10 @@ subroutine sub2_init
 
     sub2_info%indend = 0
 
+    !!----- Sink mergers of the coarse step (sub2_merge_check)
+    allocate(sub2_mrgid(1:sub2_ramparam%nsinkmax), sub2_mrgroot(1:sub2_ramparam%nsinkmax))
+    sub2_nmrg = 0
+
     !!----- Accretion hand-over list (sub2_acc_handover)
     allocate(sub2_accid(1:sub2_ramparam%nsinkmax))
     allocate(sub2_acchas(1:sub2_ramparam%nsinkmax))
@@ -365,6 +369,7 @@ subroutine sub2_deinit()
     if(allocated(sub2_lgf)) deallocate(sub2_lgf)
     if(allocated(sub2_sinkarray)) deallocate(sub2_sinkarray)
     if(allocated(sub2_accid)) deallocate(sub2_accid)
+    if(allocated(sub2_mrgid)) deallocate(sub2_mrgid, sub2_mrgroot)
     if(allocated(sub2_acchas)) deallocate(sub2_acchas)
     if(allocated(sub2_accdm)) deallocate(sub2_accdm)
     if(allocated(sub2_accmdot)) deallocate(sub2_accmdot)
@@ -689,6 +694,20 @@ subroutine sub2_init_readparam()
         call sub2_cleanstop()
     end select
     !! viscosity
+    !! Sink mergers
+    select case(trim(adjustl(sub2_merge)))
+    case('inherit')
+        sub2_mrg_mode = sub2_mrg_inherit
+    case('ramses')
+        sub2_mrg_mode = sub2_mrg_ramses
+    case default
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_merge must be inherit or ramses: '//trim(sub2_merge), &
+            & 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end select
+    if(sub2_ramparam%myid .eq. 1) write(*,'(3A,1P,E10.3,A,L2)') ' SUB2 merge: ', trim(adjustl(sub2_merge)), &
+        & '   rmerge =', sub2_ramparam%rmerge, '   vrel_merge =', sub2_ramparam%vrel_merge
+
     select case(trim(adjustl(sub2_visc)))
     case('none')
         sub2_visc_mode = sub2_visc_none

@@ -92,6 +92,7 @@ The first prototype (`subsub/`, commits `4665da5`…`e1d4132`) is deleted. SUB2 
 | `grow_bondi` | For a sink with a grid (`sub2_has_grid`), `dMBHoverdt` is the SUB2 rate of the last fine step (`sub2_grid_mdot`). `call sub2_spin_mass(dMsmbh_all)` adds the mass the grids gave the sink. | The Eddington ratio, the AGN mode, the spin evolution and the outputs need the rate of SUB2, which does the accretion. |
 | `accrete_bondi` | For a sink with a grid, `acc_mass = 0`, and the sink mass and momentum are not updated here. The drag is kept. | `accrete_sub2` (in `sub2_sink.f90`) takes the mass SUB2 removed from the cells it was in. Accreting here as well would count the mass twice. |
 | `AGN_feedback` | With `sub2_fb_on`, a sink with a grid is skipped (`sub2_skip`): no blast, and `EsaveAGN = 0`. | The feedback is done inside the grid (`sub2_feedback`), and `feedback_sub2` adds it to the RAMSES cells. |
+| `merge_sink` | With `sub2_on` and `sub2_merge /= 'ramses'`, its own criterion (`rmerge dx_min`, `vrel_merge`) is off: two sinks merge when they have the same root (`sub2_merge_root`), i.e. when SUB2 absorbed one into the other during the coarse step (`sub2_merge_check`). The root keeps its id, age and position; mass, momentum, spin, `dMsmbh` and `Esave` are combined as before. | Sinks move at every fine step, so SUB2 checks the pairs there: grids must not overlap (they would hold the same gas twice), and the main grid must not jump to the centre of mass. |
 
 ## `pm/star_formation.f90`
 
@@ -105,11 +106,12 @@ These are the RAMSES-side routines of the coupling. Unlike the core, they use th
 
 | Routine | Called from | Does |
 |---|---|---|
-| `sub2_has_grid`, `sub2_grid_mdot`, `sub2_acc_entry` | `sink_particle.f90` | Tell whether a sink accretes in a grid, and its rate. |
+| `sub2_has_grid`, `sub2_grid_mdot`, `sub2_acc_entry` | `sink_particle.f90` | Tell whether a sink accretes in a grid, and its rate. A sink absorbed in this coarse step (`sub2_absorbed`) counts as having a grid with rate 0: no RAMSES accretion or AGN feedback until it is merged. |
+| `sub2_merge_root`, `sub2_absorbed` | `merge_sink`, `sub2_has_grid` | The sink that absorbed a sink in this coarse step (SUB2 mergers). |
 | `sub2_spin_mass` | `grow_bondi` | Black-hole mass gained through the grids, for `growspin`. |
 | `sub2_sync_flag`, `sub2_sync_cells`, `pair_cells`, `sub2_sync_entry` | `amr_step` | Transport exchange through the RAMSES faces the grids cross. |
 | `sub2_sink_update`, `accrete_sub2`, `feedback_sub2` | `amr_step` | Accretion taken from the cells, sinks updated, feedback added to the cells. |
-| `sub2_restrict`, `sub2_src` | `amr_step` | Restriction; the RAMSES sources in covered cells go to the grids. |
+| `sub2_restrict`, `sub2_src` | `amr_step` | Restriction (a cell two grids cover in parts takes both changes from the same state); the RAMSES sources in covered cells go to the grids. |
 | `sub2_covered` | `make_sink`, `starform2` | Whether a cell overlaps a grid box. |
 
 ## Unchanged on purpose

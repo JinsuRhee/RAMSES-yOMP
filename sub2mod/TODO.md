@@ -54,6 +54,33 @@ references). Updated 2026-12-06.
   - Sink acceleration from SUB2.
   - Time delay of the SUB2 → RAMSES transfer.
   - Angular-momentum transport below the grid resolution (α-disk inside r_acc).
+  - Grid larger than one finest RAMSES cell (2026-12-20, m7 self-regulation runs: the cold
+    disk sits at R ≈ 30–45 pc, r_circ ≈ 20–40 pc, outside the grid half-width 15.6 pc).
+    - First: convergence of Ṁ with the box at fixed SUB2 dx, by lowering levelmax and
+      raising sub2_nn (levelmax 9/8/7 with nn 32/64/128). No code change, about 8× / 64×
+      the SUB2 cost.
+    - Then, if Ṁ depends on the box: box = n finest cells. Generalise the 2×2×2
+      assumption of the exchange (sub2_synst(:,1:8,:), sub2_restrict, sub2_sync_cells,
+      pair_cells), fill sub2_set_ic from several cells, stop if a covered cell is not at
+      nlevelmax.
+  - Torque-limited supply (Hopkins & Quataert 2011, Anglés-Alcázar et al. 2017) adapted to
+    SUB2: Ṁ_T from the gas and stars within R0 ≈ 100 pc used as the supply into the grid,
+    not as the BH rate. A torque on the cold rotating gas of the RAMSES cells within R0
+    outside the grid, dj/dt = -j/t_T with t_T = M_d/Ṁ_T, so the gas flows in by itself.
+    ε_T ≈ 1 (the inner part is SUB2). Steps: Ṁ_T as a diagnostic from dumps (NC2), then
+    the module (sub2_torque, off by default); calibrate against a large-box run on a
+    gas-rich disk + bulge setup with a stellar disk. No effect expected in m7 (f_d ≈ 1e-5).
+  - Rotating bar potential for the test setups (gravity_type = -4: Hernquist + Long &
+    Murali bar, time argument in sub2_extpot, sub2_phix updated every sub-step,
+    gravity_params(1:16)). A nuclear bar (a ≈ 100 pc) needs levelmax 10–11 there.
+  - ref + MHD diagnostic run (no SUB2): the m7 setup with the RAMSES MHD solver (mhd/, no code
+    change), hot halo beta ~ 100 (tangled or uniform vertical field). Check whether the cold gas
+    reaches beta ~ 1 (isobaric condensation, B ~ rho^(2/3)) and whether its r_circ shrinks
+    against hydro ref (magnetic braking; selfreg_disk.py). If r_circ drops inside the SUB2
+    half-width: SUB2 MHD, first a Dedner-cleaning cell-centred version inside the grid (HLLD/HLL,
+    B taken from RAMSES at the boundary, not returned), then CT with flux-matched coupling.
+    MRI inside SUB2 needs lambda_MRI = 2 pi v_A/Omega >= 10 dx, i.e. beta <~ 1 at dx ~ 1 pc;
+    unresolvable in the RAMSES cells (v_A ~ v_c needed at 31 pc).
 
 ## RAMSES-yOMP bugs
 
@@ -61,6 +88,11 @@ references). Updated 2026-12-06.
   `eAGN_K = eAGN_T = mloadAGN = 0`.
 - **Open:** `grow_bondi` uses the `DF_factor*` arrays, which are allocated only with
   `drag_part = .true.`. Work-around: `drag_part = .true.`
+- **Open:** `merge_sink` with `vrel_merge`: `egrav = factG m1 m2 / rr` with `rr` the
+  squared distance, so `egrav` is `G m1 m2 / r^2`, larger than the binding energy by
+  1/r (r in code units, about 100 at 4 dx_min in m7): almost every pair within
+  `rmerge dx_min` counts as bound. Off with SUB2 mergers (`sub2_merge_check` uses
+  `G m1 m2 / r`); affects `sub2_merge = 'ramses'` and runs without SUB2.
 - **Fixed:** `average_density` read `uold(:, ivar_refine = -1)`. To report upstream.
 - **Fixed:** `bin/Makefile` did not include the Makefiles of the patch folders.
 

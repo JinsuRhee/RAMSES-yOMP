@@ -89,6 +89,8 @@ end subroutine sub2_fine
 !!      Sink arrays are replicated on every rank -> local copy, no MPI.
 !!      Position / velocity are read from sub2_sinkarray(sink_ind) when needed;
 !!      the mass is also kept in sub2_array(i)%sink_mass.
+!!   1a. Sink mergers (sub2_merge_check, sub2_merge.f90): a pair whose grids would
+!!      overlap, or that is close and bound, merges; the companion grid is removed
 !!   2. Boundary condition (sub2_debug_bc = 'livebc1', 'livebc2', 'livebc3', 'splitbc2', 'splitbc3', 'sinkbc2', 'sinkbc3'):
 !!      RAMSES cells around every sink -> sub2_array owner (sub2_get_bccells,
 !!      collective), then the ghost cells of each grid are filled once per
@@ -113,6 +115,9 @@ subroutine sub2_fine_update()
 
     !!----- 1. Sink update
     call sub2_updatesink()
+
+    !!----- 1a. Sink mergers (sub2_merge = 'inherit'): absorbed sinks lose their grid here
+    if(sub2_mrg_mode == sub2_mrg_inherit) call sub2_merge_check()
 
     do i=1, sub2_info%indend
         j = sub2_array(i)%sink_ind
