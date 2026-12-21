@@ -124,6 +124,9 @@ subroutine sub2_coarse()
         sub2_task_rank(j) = owner(j)
     end do
 
+    !!----- Dynamical friction: particle profiles around the hosts (sub2_df; collective)
+    if(sub2_df_mode /= 0) call sub2_df_measure()
+
     !!----- Accretion: hand-over list for the new sink order and grids
     if(sub2_acc_mode /= sub2_acc_none) call sub2_acc_handover()
 

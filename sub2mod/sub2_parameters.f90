@@ -374,14 +374,46 @@ module sub2_parameters
     !!                  host as a Plummer point (softening sub2_merge_eps cells); the grid
     !!                  gas feels the satellite as a Plummer point (its RAMSES cloud is
     !!                  removed from the grid source and, split/mass/sink bc, from E).
-    !!              It neither accretes nor feeds back yet (RAMSES skips it). Within
-    !!              sub2_merge_rbin SUB2 cells of the host it is absorbed as 'inherit'.
+    !!              Satellites of one host attract each other (softened points). Inside
+    !!              the host box a satellite accretes and feeds back with the models of
+    !!              the host (sub2_accretion, AGN feedback), outside it does neither (RAMSES
+    !!              skips it; its stored energy waits, and what is left at absorption goes
+    !!              to the host). Within sub2_merge_rbin
+    !!              SUB2 cells of the host, or of a heavier satellite of the same host, it
+    !!              is absorbed as 'inherit'. A sink with satellites can be handed off:
+    !!              its satellites then orbit the new host (flat hierarchy).
     !!   'ramses' : RAMSES merge_sink as without SUB2 (rmerge dx_min, centre of mass;
     !!              grids may overlap: comparison only)
     character(len=8) ::sub2_merge = 'inherit'
     real(kind(1.0D0)) ::sub2_merge_qmax = 0.1D0     ! nbody: largest mass ratio handed to SUB2
     real(kind(1.0D0)) ::sub2_merge_rbin = 2.0D0     ! nbody: absorption radius (SUB2 cells)
     real(kind(1.0D0)) ::sub2_merge_eps  = 1.0D0     ! nbody: Plummer softening (SUB2 cells)
+
+    !! Dynamical friction from collisionless matter (stars, dark matter) on the sinks that
+    !! SUB2 handles (hosts with a grid and nbody satellites). With sub2_on the RAMSES
+    !! drag (drag_part) is not used. Chandrasekhar with a Maxwellian background:
+    !!   a = -4 pi G^2 M rho lnL [erf(X) - 2X/sqrt(pi) exp(-X^2)] v/|v|^3,
+    !!   v = v_sink - v_bg, X = |v|/(sqrt(2) sigma), lnL = ln(b_max/b_min) >= 0,
+    !!   b_min = max(G M/max(v^2, sigma^2), 2 G M/c^2),
+    !! summed over two backgrounds (sub2_df_bg):
+    !!   analytic : the external potential (gravity_type, Hernquist): rho, sigma
+    !!              (isotropic) of the potential at the sink, v_bg = 0
+    !!   particles: RAMSES star and DM particles, radial profile around every host (log
+    !!              bins out to sub2_df_rmax finest cells, every coarse step); inside the
+    !!              first radius with sub2_df_nmin particles a power law rho ~ r^-gamma;
+    !!              b_max at most dx_min (the RAMSES force resolves larger b)
+    !! Satellites: profiles centred on their host, sigma^2 + G M_host/(2.5 r) and v_bg
+    !! mass weighted with the host velocity (stars bound to the host). Hosts: means
+    !! within the first radius with sub2_df_nmin particles, b_max that radius.
+    !!   sub2_df = 'none', 'chandra' (b_max = r: distance from the host, or from the
+    !!             centre of the potential), 'petts' (b_max = min(r, rho/|grad rho|),
+    !!             Petts et al. 2015: weaker friction in a core)
+    !!   sub2_df_lnlam > 0: fixed lnL instead of ln(b_max/b_min)
+    character(len=8) ::sub2_df = 'none'
+    character(len=10) ::sub2_df_bg = 'auto'         ! 'auto' (both), 'analytic', 'particles'
+    real(kind(1.0D0)) ::sub2_df_rmax  = 4.0D0       ! particle profile radius (finest cells)
+    integer           ::sub2_df_nmin  = 32          ! particles for the inner estimate
+    real(kind(1.0D0)) ::sub2_df_lnlam = 0.0D0       ! > 0: fixed Coulomb logarithm
 
     !! Root of the restart outputs: files are read from
     !!   <sub2_restart_dir>output_XXXXX/[group_YYYYY/]   (RAMSES layout)
@@ -402,6 +434,6 @@ module sub2_parameters
         & sub2_agn_xfloor, sub2_agn_eff_t, sub2_agn_eff_k, sub2_agn_tagn, sub2_agn_t2max, sub2_agn_fek, &
         & sub2_agn_mload, sub2_agn_jetfrac, sub2_agn_eps, sub2_agn_mad, sub2_agn_jaxis, sub2_agn_jvec, sub2_agn_msrc, &
         & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax, sub2_merge, &
-        & sub2_merge_qmax, sub2_merge_rbin, sub2_merge_eps
+        & sub2_merge_qmax, sub2_merge_rbin, sub2_merge_eps, sub2_df, sub2_df_bg, sub2_df_rmax, sub2_df_nmin, sub2_df_lnlam
 
 end module sub2_parameters

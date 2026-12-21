@@ -184,6 +184,7 @@ module sub2_commons
         integer :: ir_cloud                     !! RAMSES ir_cloud: sink cloud radius in units of dx_min
         real(sub2_dp) :: rmerge = 1.0D0         !! RAMSES rmerge: merger distance in units of dx_min
         logical :: vrel_merge = .true.          !! RAMSES vrel_merge: mergers need a bound pair
+        logical :: drag_part = .false.          !! RAMSES drag_part (not used with sub2_on: sub2_df)
         logical :: point_mass_sink = .false.    !! RAMSES point_mass_sink (&SMBH_PARAMS): the central cloud
                                                 !! particle deposits the whole sink mass (CIC at the sink),
                                                 !! the others none (pm/rho_fine.f90)
@@ -252,6 +253,52 @@ module sub2_commons
     real(sub2_dp), dimension(:,:), allocatable :: sub2_satx, sub2_satv, sub2_satfb, sub2_satdp
     logical, dimension(:), allocatable :: sub2_satin, sub2_satinp
     real(sub2_dp) :: sub2_nbody_qmax = 0.1D0, sub2_nbody_rbin = 2.0D0, sub2_nbody_eps = 1.0D0
+    !!   Accretion and AGN feedback of a satellite inside its host grid (stage 3): the
+    !!   models of the host run with the grid fields below swapped for the satellite's
+    !!   (sub2_pt_begin / sub2_pt_end, sub2_fine_compute.f90) and the cell lists built
+    !!   around it. sub2_satst(s): its state, meaningful on the owner rank of the host
+    !!   grid (fields as the grid type; sink_ind: its index in sub2_sinkarray; macc0:
+    !!   acc_m at the start of the fine step). The fields of sub2_ptstate are those of
+    !!   the grid type that the accretion and feedback routines use.
+    type sub2_ptstate
+        integer :: sink_ind = 0
+        real(sub2_dp) :: sink_mass = 0.0D0
+        real(sub2_dp) :: acc_m = 0.0D0, acc_mdot = 0.0D0, acc_rho = 0.0D0, acc_c2 = 0.0D0, acc_v2 = 0.0D0
+        real(sub2_dp) :: acc_r2k = 0.0D0
+        real(sub2_dp) :: acc_dmstep = 0.0D0, acc_mdotstep = 0.0D0
+        real(sub2_dp), dimension(1:8) :: acc_dmbin = 0.0D0
+        real(sub2_dp), dimension(1:3,1:8) :: acc_dpbin = 0.0D0
+        real(sub2_dp) :: acc_mdotmax = -1.0D0
+        real(sub2_dp), dimension(1:3) :: acc_p = 0.0D0
+        real(sub2_dp) :: fb_ewait = 0.0D0, fb_esave = 0.0D0, fb_ejet = 0.0D0, fb_mjet = 0.0D0
+        real(sub2_dp), dimension(1:5,1:8) :: fb_du = 0.0D0
+        real(sub2_dp) :: fb_mprev = 0.0D0, fb_x = 0.0D0, fb_e = 0.0D0
+        real(sub2_dp) :: fb_mdp = 0.0D0, fb_mbud = huge(1.0D0), fb_mdef = 0.0D0
+        real(sub2_dp) :: macc0 = 0.0D0
+    end type sub2_ptstate
+    type(sub2_ptstate), dimension(:), allocatable :: sub2_satst
+    !!----- Dynamical friction (sub2_df, sub2_df.f90)
+    !!   sub2_df_mode: 0 none, 1 chandra, 2 petts; sub2_df_ana / sub2_df_par: backgrounds
+    !!   sub2_dfnb: profile bins; sub2_dfr(0:nb): bin edges (code unit); sub2_dfp(0:nb,1:6,i):
+    !!   cumulative within edge j around sink index i (number, mass, mass*v(3), mass*v^2),
+    !!   sub2_dfpid(i): sink id it belongs to (0: none); sub2_dfdv(:,i): velocity change of
+    !!   host i from the friction of the last fine step, applied by sub2_sink_update
+    integer :: sub2_df_mode = 0
+    logical :: sub2_df_ana = .false., sub2_df_par = .false.
+    integer, parameter :: sub2_dfnb = 24
+    real(sub2_dp), dimension(0:sub2_dfnb) :: sub2_dfr = 0.0D0
+    real(sub2_dp), dimension(:,:,:), allocatable :: sub2_dfp
+    integer, dimension(:), allocatable :: sub2_dfpid
+    real(sub2_dp), dimension(:,:), allocatable :: sub2_dfdv
+    !!   sub2_pt_on: the swap is active; sub2_pt_off: offset of the accretion point from the
+    !!   grid centre; sub2_pt_vel: its velocity in the grid frame (0 for the host)
+    logical :: sub2_pt_on = .false.
+    real(sub2_dp), dimension(1:3) :: sub2_pt_off = 0.0D0, sub2_pt_vel = 0.0D0
+    !!   cell lists of the host while swapped out (and of the satellite before the swap)
+    integer :: sub2_pt_nacc = 0, sub2_pt_nfb = 0
+    integer, dimension(:), allocatable :: sub2_pt_acckey, sub2_pt_fbkey
+    real(sub2_dp), dimension(:), allocatable :: sub2_pt_accr2
+    real(sub2_dp), dimension(:,:), allocatable :: sub2_pt_accoff, sub2_pt_fboff
 
     !!----- Sink arrays
     integer, parameter :: sub2_ncellvar = 5      !! host cell variables (RAMSES 3D: rho, rho*vx, rho*vy, rho*vz, E)

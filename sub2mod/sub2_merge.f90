@@ -39,6 +39,9 @@ subroutine sub2_merge_check()
     logical :: forced, bound, lnb
     logical, dimension(:), allocatable :: gone
     integer, dimension(:), allocatable :: kind, itgt, isat
+    integer, dimension(:), allocatable :: oldh            !! satellite moved to a new host: its old host id (0: not moved)
+    integer :: t, jt, nmv
+    real(sub2_dp) :: ms, mt
     real(sub2_dp) :: lbox, dxmin, rmrg, r, rinf, mi, mj, mu, ekin, egrav, bl, q
     real(sub2_dp), dimension(1:3) :: d, dv
     real(sub2_dp), dimension(:), allocatable :: buf, rbuf
@@ -59,7 +62,8 @@ subroutine sub2_merge_check()
     bl    = sub2_ramparam%boxlen
 
     !! kind(j): 0 nothing, 1 absorbed now (had a grid), 2 new satellite, 3 satellite absorbed now
-    allocate(gone(1:n), kind(1:n), itgt(1:n), isat(1:n))
+    allocate(gone(1:n), kind(1:n), itgt(1:n), isat(1:n), oldh(1:max(sub2_ramparam%nsinkmax,1)))
+    oldh = 0
     kind = 0
     itgt = 0
     isat = 0
@@ -92,6 +96,36 @@ subroutine sub2_merge_check()
                 & sub2_sathost(s), '  r/dx =', r/sub2_info%dx, '  q =', sub2_sinkarray(j)%sink_mass &
                 & /max(sub2_sinkarray(ih)%sink_mass, tiny(1.0D0))
         end if
+    end do
+
+    !!----- nbody: two satellites of the same host closer than sub2_merge_rbin cells: the
+    !!   lighter is absorbed by the heavier (RAMSES merges them at the next coarse step,
+    !!   at the heavier's position); the heavier gets the momentum and the stored AGN
+    !!   energy at once (its SUB2 velocity is the one written back to RAMSES)
+    do s=1, sub2_nsat
+        j = sub2_sink_index(sub2_satid(s))
+        if(j < 1) cycle
+        if(kind(j) /= 0) cycle
+        do t=s+1, sub2_nsat
+            if(sub2_sathost(t) /= sub2_sathost(s)) cycle
+            jt = sub2_sink_index(sub2_satid(t))
+            if(jt < 1) cycle
+            if(kind(jt) /= 0) cycle
+            d = sub2_satx(:,t) - sub2_satx(:,s)
+            d = d - bl*nint(d/bl)
+            r = sqrt(sum(d**2))
+            if(r >= sub2_nbody_rbin*sub2_info%dx) cycle
+            ms = sub2_sinkarray(j)%sink_mass
+            mt = sub2_sinkarray(jt)%sink_mass
+            !! sat_absorb(lighter, its index, heavier, its index)
+            if(mt > ms .or. (mt == ms .and. sub2_satid(t) < sub2_satid(s))) then
+                call sat_absorb(s, j, t, jt)
+            else
+                call sat_absorb(t, jt, s, j)
+            end if
+            nnew = nnew + 1
+            if(kind(j) /= 0) exit
+        end do
     end do
 
     !!----- Pairs of sinks with grids (the same order on every rank)
@@ -130,9 +164,12 @@ subroutine sub2_merge_check()
             q = min(mi, mj)/max(mi, mj, tiny(1.0D0))
             gone(ic) = .true.
             nnew = nnew + 1
-            if(lnb .and. q <= sub2_nbody_qmax .and. .not. any(sub2_sathost(1:sub2_nsat) == sub2_sinkarray(ic)%sink_id)) then
-                !! nbody: the companion becomes a satellite of the main sink
+            if(lnb .and. q <= sub2_nbody_qmax) then
+                !! nbody: the companion becomes a satellite of the main sink, and so do its
+                !! own satellites (flat hierarchy: all orbit the main sink, with their mutual
+                !! gravity, sub2_nbody_step)
                 kind(ic) = 2
+                call move_sats(ic, im)
                 sub2_nsat = sub2_nsat + 1
                 ns = sub2_nsat
                 sub2_satid(ns)   = sub2_sinkarray(ic)%sink_id
@@ -140,6 +177,7 @@ subroutine sub2_merge_check()
                 sub2_satx(:,ns)  = sub2_sinkarray(ic)%sink_pos
                 sub2_satv(:,ns)  = sub2_sinkarray(ic)%sink_vel
                 sub2_satfb(:,ns) = 0.0D0
+                sub2_satst(ns)   = sub2_ptstate()
                 sub2_satin(ns)   = rinf < 0.5D0*lbox
                 sub2_satinp(ns)  = .false.
                 sub2_satdp(:,ns) = 0.0D0
@@ -154,9 +192,7 @@ subroutine sub2_merge_check()
                 kind(ic) = 1
                 call add_mrg(ic, im)
                 !! the satellites of the companion now orbit the main sink
-                do s=1, sub2_nsat
-                    if(sub2_sathost(s) == sub2_sinkarray(ic)%sink_id) sub2_sathost(s) = sub2_sinkarray(im)%sink_id
-                end do
+                call move_sats(ic, im)
                 if(sub2_ramparam%myid == 1) then
                     write(*,'(a,i8,a,i8,a,1P,3(a,E10.3))') ' SUBSUB merge: sink', sub2_sinkarray(ic)%sink_id, &
                         & ' absorbed by sink', sub2_sinkarray(im)%sink_id, merge(' (forced)', ' (bound) ', forced .and. .not. bound), &
@@ -166,8 +202,13 @@ subroutine sub2_merge_check()
             if(ic == i) exit
         end do
     end do
+    !!----- Satellites that changed host: their state (sub2_satst) from the owner rank of
+    !!   the old host grid to every rank (the grids still exist here)
+    nmv = count(oldh(1:sub2_nsat) /= 0)
+    if(nmv > 0) call sat_transfer()
+
     if(nnew == 0) then
-        deallocate(gone, kind, itgt, isat)
+        deallocate(gone, kind, itgt, isat, oldh)
         return
     end if
 
@@ -214,12 +255,26 @@ subroutine sub2_merge_check()
             if(it < 1) cycle
             rbuf(nv*(it-1)+1:nv*it) = rbuf(nv*(it-1)+1:nv*it) + buf(nv*(j-1)+1:nv*j)
         case(2)
-            sub2_satfb(:,isat(j)) = buf(nv*(j-1)+2:nv*j)
+            !! the stored energy of its grid goes with the satellite (released by its own
+            !! feedback inside the host grid, or by the host at absorption)
+            s = isat(j)
+            sub2_satst(s)%fb_ewait = buf(nv*(j-1)+2)
+            sub2_satst(s)%fb_esave = buf(nv*(j-1)+3)
+            sub2_satst(s)%fb_ejet  = buf(nv*(j-1)+4)
+            sub2_satst(s)%fb_mjet  = buf(nv*(j-1)+5)
+            sub2_satst(s)%fb_mdef  = buf(nv*(j-1)+6)
         case(3)
             it = itgt(j)
             if(it < 1) cycle
             rbuf(nv*(it-1)+1) = rbuf(nv*(it-1)+1) + 1.0D0
-            rbuf(nv*(it-1)+2:nv*it) = rbuf(nv*(it-1)+2:nv*it) + sub2_satfb(:,isat(j))
+            !! (sub2_satst is current on the owner rank of the host grid, the only rank
+            !!  that applies rbuf to that grid below)
+            s = isat(j)
+            rbuf(nv*(it-1)+2) = rbuf(nv*(it-1)+2) + sub2_satst(s)%fb_ewait
+            rbuf(nv*(it-1)+3) = rbuf(nv*(it-1)+3) + sub2_satst(s)%fb_esave
+            rbuf(nv*(it-1)+4) = rbuf(nv*(it-1)+4) + sub2_satst(s)%fb_ejet
+            rbuf(nv*(it-1)+5) = rbuf(nv*(it-1)+5) + sub2_satst(s)%fb_mjet
+            rbuf(nv*(it-1)+6) = rbuf(nv*(it-1)+6) + sub2_satst(s)%fb_mdef
         end select
     end do
     do i=1, sub2_info%indend
@@ -260,13 +315,82 @@ subroutine sub2_merge_check()
 
     !!----- Absorbed satellites leave the list
     do j=1, n
-        if(kind(j) == 3) sub2_satid(isat(j)) = 0
+        if(kind(j) == 3 .or. kind(j) == 4) sub2_satid(isat(j)) = 0
     end do
     call sub2_sat_compact()
 
-    deallocate(gone, kind, itgt, isat)
+    deallocate(gone, kind, itgt, isat, oldh)
 
 contains
+    !! satellites of sink index jc now orbit sink index jm (flat hierarchy)
+    subroutine move_sats(jc, jm)
+        integer, intent(in) :: jc, jm
+        integer :: ss, nm
+        nm = 0
+        do ss=1, sub2_nsat
+            if(sub2_sathost(ss) /= sub2_sinkarray(jc)%sink_id) cycle
+            if(oldh(ss) == 0) oldh(ss) = sub2_sathost(ss)
+            sub2_sathost(ss) = sub2_sinkarray(jm)%sink_id
+            nm = nm + 1
+        end do
+        if(nm > 0 .and. sub2_ramparam%myid == 1) write(*,'(a,i4,a,i8,a,i8)') ' SUBSUB merge:', nm, &
+            & ' satellite(s) of sink', sub2_sinkarray(jc)%sink_id, ' now orbit sink', sub2_sinkarray(jm)%sink_id
+    end subroutine move_sats
+
+    !! satellite sl (sink index jl) absorbed by satellite sh (sink index jh)
+    subroutine sat_absorb(sl, jl, sh, jh)
+        integer, intent(in) :: sl, jl, sh, jh
+        real(sub2_dp) :: ml, mh
+        kind(jl) = 4
+        call add_mrg(jl, jh)
+        ml = sub2_sinkarray(jl)%sink_mass
+        mh = sub2_sinkarray(jh)%sink_mass
+        sub2_satv(:,sh) = (mh*sub2_satv(:,sh) + ml*sub2_satv(:,sl))/max(mh + ml, tiny(1.0D0))
+        !! (sub2_satst is current on the owner rank of the host grid, the same for both)
+        sub2_satst(sh)%fb_ewait = sub2_satst(sh)%fb_ewait + sub2_satst(sl)%fb_ewait
+        sub2_satst(sh)%fb_esave = sub2_satst(sh)%fb_esave + sub2_satst(sl)%fb_esave
+        sub2_satst(sh)%fb_ejet  = sub2_satst(sh)%fb_ejet  + sub2_satst(sl)%fb_ejet
+        sub2_satst(sh)%fb_mjet  = sub2_satst(sh)%fb_mjet  + sub2_satst(sl)%fb_mjet
+        sub2_satst(sh)%fb_mdef  = sub2_satst(sh)%fb_mdef  + sub2_satst(sl)%fb_mdef
+        if(sub2_ramparam%myid == 1) write(*,'(a,i8,a,i8,a,i8,1P,2(a,E10.3))') ' SUBSUB merge: satellite', &
+            & sub2_satid(sl), ' absorbed by satellite', sub2_satid(sh), ' (host', sub2_sathost(sh), ')  r/dx =', &
+            & r/sub2_info%dx, '  q =', ml/max(mh, tiny(1.0D0))
+    end subroutine sat_absorb
+
+    !! sub2_satst of the moved satellites: packed by the rank that holds the old host
+    !! grid, summed over the ranks
+    subroutine sat_transfer()
+        integer, parameter :: np = 97
+        integer :: ss, ig, m0
+        logical :: own
+        real(sub2_dp), dimension(:), allocatable :: pb
+#ifndef WITHOUTMPI
+        real(sub2_dp), dimension(:), allocatable :: pb_all
+#endif
+        allocate(pb(1:np*sub2_nsat))
+        pb = 0.0D0
+        do ss=1, sub2_nsat
+            if(oldh(ss) == 0) cycle
+            own = .false.
+            do ig=1, sub2_info%indend
+                if(sub2_array(ig)%sink_id == oldh(ss)) own = .true.
+            end do
+            m0 = np*(ss-1)
+            if(own) call sub2_pt_pack(sub2_satst(ss), pb(m0+1:m0+np))
+        end do
+#ifndef WITHOUTMPI
+        allocate(pb_all(1:np*sub2_nsat))
+        call MPI_ALLREDUCE(pb, pb_all, np*sub2_nsat, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, info)
+        pb = pb_all
+        deallocate(pb_all)
+#endif
+        do ss=1, sub2_nsat
+            if(oldh(ss) == 0) cycle
+            m0 = np*(ss-1)
+            call sub2_pt_unpack(pb(m0+1:m0+np), sub2_satst(ss))
+        end do
+        deallocate(pb)
+    end subroutine sat_transfer
     !! record: sink index jc absorbed by sink index jm (root: the root of jm), and the
     !! sinks absorbed by jc before now belong to that root
     subroutine add_mrg(jc, jm)
@@ -322,7 +446,10 @@ subroutine sub2_nbody_step()
     real(sub2_dp), dimension(1:3) :: d, a, apm, gx
     real(sub2_dp) :: pe
     real(sub2_dp), dimension(:), allocatable :: buf
-    real(sub2_dp), dimension(:,:), allocatable :: fsat, xsat
+    real(sub2_dp), dimension(:,:), allocatable :: fsat, xsat, asat
+    integer :: t, jt
+    real(sub2_dp) :: gmt
+    real(sub2_dp), dimension(1:3) :: dst
     integer, external :: sub2_sink_index
 #ifndef WITHOUTMPI
     integer :: info
@@ -361,24 +488,56 @@ subroutine sub2_nbody_step()
     xsat = sub2_satx(:,1:ns)
     call sub2_get_fsat(ns, xsat, fsat)
 
-    !!----- Integrate (every rank, the same numbers)
+    !!----- Accelerations (every rank, the same numbers), all at the positions of the
+    !!   start of the step. Satellites of the same host attract each other with the
+    !!   softened point force; outside the box their softened RAMSES (PM) force, in fsat,
+    !!   is replaced by it (sub2_pm_mutual), inside it is not in the grid potential
+    !!   (sub2_poisson keeps the satellites out of phi)
+    allocate(asat(1:3,1:ns))
+    asat = 0.0D0
+    do s=1, ns
+        ih = sub2_sink_index(sub2_sathost(s))
+        gmh = sub2_ramparam%factG*sub2_sinkarray(ih)%sink_mass
+        if(buf(4*s) > 0.5D0) then
+            a = buf(4*s-3:4*s-1)
+        else
+            d  = sub2_satx(:,s) - sub2_sinkarray(ih)%sink_pos
+            d  = d - bl*nint(d/bl)
+            r2 = sum(d**2)
+            call sub2_pm_mutual(sub2_sinkarray(ih)%sink_mass, sub2_sinkarray(ih)%sink_pos, d, apm)
+            gx = 0.0D0
+            if(sub2_ramparam%ext_type /= 0) call sub2_extpot(sub2_ramparam%ext_type, sub2_ramparam%ext_par, &
+                & sub2_ramparam%boxlen, sub2_satx(:,s), pe, gx)
+            a = fsat(:,s) + gx - apm - gmh*d/(r2 + eps**2)**1.5D0
+        end if
+        do t=1, ns
+            if(t == s .or. sub2_sathost(t) /= sub2_sathost(s)) cycle
+            jt  = sub2_sink_index(sub2_satid(t))
+            if(jt < 1) cycle
+            gmt = sub2_ramparam%factG*sub2_sinkarray(jt)%sink_mass
+            dst = sub2_satx(:,s) - sub2_satx(:,t)
+            dst = dst - bl*nint(dst/bl)
+            a = a - gmt*dst/(sum(dst**2) + eps**2)**1.5D0
+            if(buf(4*s) <= 0.5D0) then
+                call sub2_pm_mutual(sub2_sinkarray(jt)%sink_mass, sub2_satx(:,t), dst, apm)
+                a = a - apm
+            end if
+        end do
+        !! dynamical friction from collisionless matter (sub2_df)
+        j = sub2_sink_index(sub2_satid(s))
+        if(sub2_df_mode /= 0 .and. j > 0 .and. dt > 0.0D0) then
+            call sub2_df_accel(sub2_sinkarray(j)%sink_mass, sub2_satx(:,s), sub2_satv(:,s), ih, .true., dt, gx)
+            a = a + gx
+        end if
+        asat(:,s) = a
+    end do
+
+    !!----- Integrate
     do s=1, ns
         j  = sub2_sink_index(sub2_satid(s))
         ih = sub2_sink_index(sub2_sathost(s))
-        gmh = sub2_ramparam%factG*sub2_sinkarray(ih)%sink_mass
+        a  = asat(:,s)
         if(dt > 0.0D0) then
-            if(buf(4*s) > 0.5D0) then
-                a = buf(4*s-3:4*s-1)
-            else
-                d  = sub2_satx(:,s) - sub2_sinkarray(ih)%sink_pos
-                d  = d - bl*nint(d/bl)
-                r2 = sum(d**2)
-                call sub2_pm_mutual(sub2_sinkarray(ih)%sink_mass, sub2_sinkarray(ih)%sink_pos, d, apm)
-                gx = 0.0D0
-                if(sub2_ramparam%ext_type /= 0) call sub2_extpot(sub2_ramparam%ext_type, sub2_ramparam%ext_par, &
-                    & sub2_ramparam%boxlen, sub2_satx(:,s), pe, gx)
-                a = fsat(:,s) + gx - apm - gmh*d/(r2 + eps**2)**1.5D0
-            end if
             sub2_satv(:,s) = sub2_satv(:,s) + a*dt
             sub2_satx(:,s) = modulo(sub2_satx(:,s) + sub2_satv(:,s)*dt, bl)
         end if
@@ -391,13 +550,16 @@ subroutine sub2_nbody_step()
         if(sub2_ramparam%myid == 1 .and. sub2_log_fine > 0) then
             if(mod(sub2_nfine, sub2_log_fine) == 0) then
                 rr = sqrt(sum(d**2))
-                write(*,'(a,i8,a,i8,1P,3(a,E11.4),a,L2)') ' SUBSUB nbody: sat', sub2_satid(s), ' host', sub2_sathost(s), &
+                !! (acc_m, fb_e: state on the owner rank of the host grid, here rank 1)
+                write(*,'(a,i8,a,i8,1P,3(a,E11.4),a,L2,5(a,E11.4))') ' SUBSUB nbody: sat', sub2_satid(s), ' host', sub2_sathost(s), &
                     & '  r/dx =', rr/sub2_info%dx, '  |v_rel| =', sqrt(sum((sub2_satv(:,s) - sub2_sinkarray(ih)%sink_vel)**2)), &
-                    & '  |a| =', sqrt(sum(a**2)), '  in', sub2_satin(s)
+                    & '  |a| =', sqrt(sum(a**2)), '  in', sub2_satin(s), '  acc_m =', sub2_satst(s)%acc_m, &
+                    & '  fb_e =', sub2_satst(s)%fb_e, '  v2 =', sub2_satst(s)%acc_v2, '  c2 =', sub2_satst(s)%acc_c2, &
+                    & '  mdot =', sub2_satst(s)%acc_mdot
             end if
         end if
     end do
-    deallocate(buf, fsat, xsat)
+    deallocate(buf, fsat, xsat, asat)
 
 contains
     !! Acceleration of satellite ks from grid ig (see above)
@@ -618,9 +780,67 @@ subroutine sub2_sat_compact()
         sub2_satx(:,k)  = sub2_satx(:,s)
         sub2_satv(:,k)  = sub2_satv(:,s)
         sub2_satfb(:,k) = sub2_satfb(:,s)
+        sub2_satst(k)   = sub2_satst(s)
         sub2_satdp(:,k) = sub2_satdp(:,s)
         sub2_satin(k)   = sub2_satin(s)
         sub2_satinp(k)  = sub2_satinp(s)
     end do
     sub2_nsat = k
 end subroutine sub2_sat_compact
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! nbody satellites: RAMSES changed the velocity of sink index isink by dv when it took
+!! the mass the satellite accreted in the host grid (sub2_sink_update, every rank): the
+!! SUB2 orbit follows (sub2_satv is written back to vsink at the next sub2_nbody_step)
+subroutine sub2_sat_dv(isink, dv)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: isink
+    real(sub2_dp), dimension(1:sub2_ndim), intent(in) :: dv
+    integer :: s
+    if(sub2_nsat == 0) return
+    do s=1, sub2_nsat
+        if(sub2_satid(s) /= sub2_sinkarray(isink)%sink_id) cycle
+        sub2_satv(1:sub2_ndim,s) = sub2_satv(1:sub2_ndim,s) + dv
+        sub2_sinkarray(isink)%sink_vel(1:sub2_ndim) = sub2_satv(1:sub2_ndim,s)
+    end do
+end subroutine sub2_sat_dv
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! sub2_ptstate <-> 97 numbers (sub2_merge_check, satellites that change host;
+!! fb_mbud is set again at the start of every fine step and travels as 0)
+subroutine sub2_pt_pack(p, a)
+    use sub2_commons
+    implicit none
+    type(sub2_ptstate), intent(in) :: p
+    real(sub2_dp), dimension(1:97), intent(out) :: a
+    a(1) = dble(p%sink_ind);  a(2) = p%sink_mass
+    a(3:10) = (/p%acc_m, p%acc_mdot, p%acc_rho, p%acc_c2, p%acc_v2, p%acc_r2k, p%acc_dmstep, p%acc_mdotstep/)
+    a(11:18) = p%acc_dmbin
+    a(19:42) = reshape(p%acc_dpbin, (/24/))
+    a(43) = p%acc_mdotmax;  a(44:46) = p%acc_p
+    a(47:50) = (/p%fb_ewait, p%fb_esave, p%fb_ejet, p%fb_mjet/)
+    a(51:90) = reshape(p%fb_du, (/40/))
+    a(91:97) = (/p%fb_mprev, p%fb_x, p%fb_e, p%fb_mdp, 0.0D0, p%fb_mdef, p%macc0/)
+end subroutine sub2_pt_pack
+!################################################################
+subroutine sub2_pt_unpack(a, p)
+    use sub2_commons
+    implicit none
+    real(sub2_dp), dimension(1:97), intent(in) :: a
+    type(sub2_ptstate), intent(inout) :: p
+    p%sink_ind = nint(a(1));  p%sink_mass = a(2)
+    p%acc_m = a(3);  p%acc_mdot = a(4);  p%acc_rho = a(5);  p%acc_c2 = a(6)
+    p%acc_v2 = a(7);  p%acc_r2k = a(8);  p%acc_dmstep = a(9);  p%acc_mdotstep = a(10)
+    p%acc_dmbin = a(11:18)
+    p%acc_dpbin = reshape(a(19:42), (/3, 8/))
+    p%acc_mdotmax = a(43);  p%acc_p = a(44:46)
+    p%fb_ewait = a(47);  p%fb_esave = a(48);  p%fb_ejet = a(49);  p%fb_mjet = a(50)
+    p%fb_du = reshape(a(51:90), (/5, 8/))
+    p%fb_mprev = a(91);  p%fb_x = a(92);  p%fb_e = a(93);  p%fb_mdp = a(94)
+    p%fb_mbud = huge(1.0D0);  p%fb_mdef = a(96);  p%macc0 = a(97)
+end subroutine sub2_pt_unpack

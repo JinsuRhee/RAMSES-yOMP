@@ -56,6 +56,7 @@ subroutine sub2_init_inherit()
     sub2_ramparam%point_mass_sink = point_mass_sink     !! amr_parameters (&SMBH_PARAMS)
     sub2_ramparam%rmerge     = rmerge                   !! amr_parameters (sink mergers)
     sub2_ramparam%vrel_merge = vrel_merge
+    sub2_ramparam%drag_part  = drag_part                !! amr_parameters (not used with sub2_on)
 
     !! From hydro_commons (hydro_parameters): EOS, floors
     sub2_ramparam%gamma = gamma
@@ -1046,3 +1047,108 @@ subroutine sub2_updatetime()
     sub2_ramparam%t = t
     sub2_ramparam%nstep_coarse = nstep_coarse
 end subroutine sub2_updatetime
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Dynamical friction (sub2_df, particle background): radial profiles of the RAMSES
+!! star and dark-matter particles around every sink that is not an nbody satellite
+!! (collective, sub2_coarse). Log bins between 0.05 dx_min and sub2_df_rmax dx_min
+!! (edges sub2_dfr); sub2_dfp(j,:,i): cumulative within edge j of sink index i: number,
+!! mass, mass*v (3), mass*v^2. Particles inside the first edge go to bin 1.
+subroutine sub2_df_measure()
+    use amr_commons
+    use pm_commons
+    use sub2_commons
+#ifndef WITHOUTMPI
+    use mpi_mod
+#endif
+    implicit none
+
+    integer, parameter :: nq = 6
+    integer :: i, j, ilevel, igrid, jgrid, ipart, npart1, nc, ib
+    integer, dimension(:), allocatable :: ic
+    real(dp) :: dxmin, r0, rmax, dl, r, scl
+    real(dp), dimension(1:3) :: d
+    real(dp), dimension(:), allocatable :: buf
+#ifndef WITHOUTMPI
+    integer :: info
+    real(dp), dimension(:), allocatable :: buf_all
+#endif
+
+    if(sub2_df_mode == 0 .or. .not. sub2_df_par) return
+    if(.not. allocated(sub2_dfp)) allocate(sub2_dfp(0:sub2_dfnb, 1:nq, 1:nsinkmax), sub2_dfpid(1:nsinkmax))
+    sub2_dfp = 0.0D0
+    sub2_dfpid = 0
+    if(nsink == 0) return
+    if(.not. allocated(numbl) .or. .not. allocated(active)) return
+    scl   = boxlen/dble(icoarse_max - icoarse_min + 1)
+    dxmin = scl*0.5D0**(nlevelmax - nlevelsheld)/aexp
+    r0    = 0.05D0*dxmin
+    rmax  = sub2_df_rmax*dxmin
+    dl    = log(rmax/r0)/dble(sub2_dfnb - 1)
+    sub2_dfr(0) = 0.0D0
+    do j=1, sub2_dfnb
+        sub2_dfr(j) = r0*exp(dl*dble(j-1))
+    end do
+
+    !! profile centres
+    allocate(ic(1:nsink))
+    nc = 0
+    do i=1, nsink
+        if(any(sub2_satid(1:sub2_nsat) == idsink(i))) cycle
+        nc = nc + 1
+        ic(nc) = i
+        sub2_dfpid(i) = idsink(i)
+    end do
+
+    allocate(buf(1:(sub2_dfnb+1)*nq*nsink))
+    buf = 0.0D0
+    do ilevel=levelmin, nlevelmax
+        do jgrid=1, numbl(myid, ilevel)
+            igrid  = active(ilevel)%igrid(jgrid)
+            npart1 = numbp(igrid)
+            ipart  = headp(igrid)
+            do j=1, npart1
+                if(is_star(typep(ipart)) .or. is_dm(typep(ipart))) then
+                    do i=1, nc
+                        d = xp(ipart,1:3) - xsink(ic(i),1:3)
+                        d = d - scl*nint(d/scl)
+                        r = sqrt(sum(d**2))
+                        if(r >= rmax) cycle
+                        ib = 1
+                        if(r > r0) ib = min(sub2_dfnb, 2 + int(log(r/r0)/dl))
+                        call add(ic(i), ib, ipart)
+                    end do
+                end if
+                ipart = nextp(ipart)
+            end do
+        end do
+    end do
+#ifndef WITHOUTMPI
+    allocate(buf_all(1:size(buf)))
+    call MPI_ALLREDUCE(buf, buf_all, size(buf), MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, info)
+    buf = buf_all
+    deallocate(buf_all)
+#endif
+    !! per bin -> cumulative within edge j
+    do i=1, nsink
+        do j=1, sub2_dfnb
+            sub2_dfp(j,:,i) = sub2_dfp(j-1,:,i) + buf(idx(i,j,1):idx(i,j,nq))
+        end do
+    end do
+    deallocate(buf, ic)
+
+contains
+    integer function idx(is, jb, q)
+        integer, intent(in) :: is, jb, q
+        idx = q + nq*(jb + (sub2_dfnb+1)*(is-1))
+    end function idx
+    subroutine add(is, jb, ip)
+        integer, intent(in) :: is, jb, ip
+        buf(idx(is,jb,1)) = buf(idx(is,jb,1)) + 1.0D0
+        buf(idx(is,jb,2)) = buf(idx(is,jb,2)) + mp(ip)
+        buf(idx(is,jb,3):idx(is,jb,5)) = buf(idx(is,jb,3):idx(is,jb,5)) + mp(ip)*vp(ip,1:3)
+        buf(idx(is,jb,6)) = buf(idx(is,jb,6)) + mp(ip)*sum(vp(ip,1:3)**2)
+    end subroutine add
+end subroutine sub2_df_measure

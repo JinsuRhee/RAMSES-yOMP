@@ -326,7 +326,7 @@ recursive subroutine amr_step(ilevel,icount)
         if(sink)then
            if(bondi .or. maximum_accretion) then
                                call timer('sinks - drag','start')
-              if (drag_part) call get_drag_part(ilevel)  ! HP
+              if (drag_part .and. .not. sub2_on) call get_drag_part(ilevel)  ! HP (SUB2: sub2_df instead)
                                call timer('sinks - grow','start')
               call grow_bondi(ilevel)
            else
@@ -493,7 +493,7 @@ recursive subroutine amr_step(ilevel,icount)
      ! the exchange, which has brought in what flowed into the grids in this step)
      if(sub2_on .and. ilevel == nlevelmax) then
         call sub2_sync_cells
-        call sub2_sink_update         ! SUB2: accretion of the sinks with a grid
+        call sub2_sink_update         ! SUB2: accretion of the sinks with a grid, dynamical friction
      end if
 
      ! Add gravity source term with half time step and old force

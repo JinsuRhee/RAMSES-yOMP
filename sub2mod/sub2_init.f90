@@ -292,6 +292,9 @@ subroutine sub2_init
     allocate(sub2_satfb(1:5,1:sub2_ramparam%nsinkmax))
     allocate(sub2_satdp(1:3,1:sub2_ramparam%nsinkmax))
     allocate(sub2_satin(1:sub2_ramparam%nsinkmax), sub2_satinp(1:sub2_ramparam%nsinkmax))
+    allocate(sub2_satst(1:sub2_ramparam%nsinkmax))
+    allocate(sub2_dfdv(1:3,1:sub2_ramparam%nsinkmax))
+    sub2_dfdv = 0.0D0
     sub2_nsat = 0
     sub2_satin = .false.;  sub2_satinp = .false.;  sub2_satdp = 0.0D0
 
@@ -380,6 +383,9 @@ subroutine sub2_deinit()
     if(allocated(sub2_mrgid)) deallocate(sub2_mrgid, sub2_mrgroot)
     if(allocated(sub2_satid)) deallocate(sub2_satid, sub2_sathost, sub2_satx, sub2_satv, sub2_satfb, &
         & sub2_satdp, sub2_satin, sub2_satinp)
+    if(allocated(sub2_satst)) deallocate(sub2_satst)
+    if(allocated(sub2_dfdv)) deallocate(sub2_dfdv)
+    if(allocated(sub2_dfp)) deallocate(sub2_dfp, sub2_dfpid)
     sub2_nsat = 0
     if(allocated(sub2_acchas)) deallocate(sub2_acchas)
     if(allocated(sub2_accdm)) deallocate(sub2_accdm)
@@ -730,6 +736,42 @@ subroutine sub2_init_readparam()
         & '   rmerge =', sub2_ramparam%rmerge, '   vrel_merge =', sub2_ramparam%vrel_merge
     if(sub2_mrg_mode == sub2_mrg_nbody .and. sub2_ramparam%myid .eq. 1) write(*,'(A,1P,3(A,E10.3))') ' SUB2 merge nbody:', &
         & '   q_max =', sub2_nbody_qmax, '   r_bin/dx =', sub2_nbody_rbin, '   eps/dx =', sub2_nbody_eps
+
+    !! Dynamical friction
+    select case(trim(adjustl(sub2_df)))
+    case('none')
+        sub2_df_mode = 0
+    case('chandra')
+        sub2_df_mode = 1
+    case('petts')
+        sub2_df_mode = 2
+    case default
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_df must be none, chandra or petts: '//trim(sub2_df), 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end select
+    select case(trim(adjustl(sub2_df_bg)))
+    case('auto')
+        sub2_df_ana = .true.;  sub2_df_par = .true.
+    case('analytic')
+        sub2_df_ana = .true.;  sub2_df_par = .false.
+    case('particles')
+        sub2_df_ana = .false.;  sub2_df_par = .true.
+    case default
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_df_bg must be auto, analytic or particles: '//trim(sub2_df_bg), &
+            & 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end select
+    if(sub2_df_ana .and. sub2_ramparam%ext_type /= 3) sub2_df_ana = .false.   !! Hernquist only
+    if(sub2_df_rmax <= 0.0D0 .or. sub2_df_nmin < 1 .or. sub2_df_lnlam < 0.0D0) then
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('need sub2_df_rmax > 0, sub2_df_nmin >= 1, sub2_df_lnlam >= 0', &
+            & 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end if
+    if(sub2_ramparam%myid .eq. 1) then
+        write(*,'(3A,2(A,L2),1P,A,E10.3,A,I5,A,E10.3)') ' SUB2 DF: ', trim(adjustl(sub2_df)), '', '   analytic', sub2_df_ana, &
+            & '   particles', sub2_df_par, '   rmax/dx_min =', sub2_df_rmax, '   nmin =', sub2_df_nmin, '   lnL =', sub2_df_lnlam
+        if(sub2_ramparam%drag_part) write(*,'(A)') ' SUB2 DF: RAMSES drag_part is not used with sub2_on (SUB2 computes the friction)'
+    end if
 
     select case(trim(adjustl(sub2_visc)))
     case('none')

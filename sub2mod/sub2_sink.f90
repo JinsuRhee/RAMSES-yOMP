@@ -150,10 +150,8 @@ real(kind=8) function sub2_grid_mdot(isink)
   implicit none
   integer,intent(in)::isink
   integer,external::sub2_acc_entry
-  logical,external::sub2_is_sat
   integer::k
   sub2_grid_mdot=0d0
-  if(sub2_is_sat(isink))return
   k=sub2_acc_entry(isink)
   if(k>0)sub2_grid_mdot=sub2_accmdot(k)
 end function sub2_grid_mdot
@@ -705,7 +703,8 @@ subroutine sub2_sink_update
   use pm_commons
   use hydro_commons
   use mpi_mod
-  use sub2_commons, only: sub2_on, sub2_acc_mode, sub2_acc_none, sub2_acchas, sub2_nspin, sub2_spinid, sub2_spindm
+  use sub2_commons, only: sub2_on, sub2_acc_mode, sub2_acc_none, sub2_acchas, sub2_nspin, sub2_spinid, sub2_spindm, &
+       & sub2_df_mode, sub2_dfdv
   implicit none
   !------------------------------------------------------------------------
   ! SUB2: accretion of the sinks with a SUB2 grid (sub2_accretion).
@@ -719,10 +718,12 @@ subroutine sub2_sink_update
   !   cloud particles (velocity change of the sink, mass shared over the cloud)
   !   sub2_acc_take : clear the pending mass
   ! grow_bondi does not accrete for these sinks (it sets their rate from SUB2).
+  ! Also the dynamical friction of SUB2 (sub2_df_hosts, sub2_dfdv) on the hosts: vsink
+  ! and the cloud (RAMSES drag_part is not used with SUB2).
   !------------------------------------------------------------------------
   integer::isink,k,nv,ilevel,icpu,igrid,jgrid,npart1,ipart,jpart,next_part,ivar
   integer,external::sub2_acc_entry
-  logical::changed,fbon
+  logical::changed,fbon,lacc
 #ifndef WITHOUTMPI
   integer::info
   real(dp),dimension(:),allocatable::buf_all
@@ -733,12 +734,15 @@ subroutine sub2_sink_update
   real(dp),dimension(1:ndim)::vold
 
   if(.not.sub2_on)return
-  if(sub2_acc_mode==sub2_acc_none)return
   if(nsink==0)return
+  lacc=sub2_acc_mode/=sub2_acc_none
+  if(.not.lacc .and. sub2_df_mode==0)return
 
   nv=2+ndim
   allocate(buf(1:nv*nsink))
   buf=0d0
+  fbon=.false.
+  if(lacc)then
   call accrete_sub2(buf,nv)
   call feedback_sub2(fbon)            ! AGN feedback of the grids added to their cells
 #ifndef WITHOUTMPI
@@ -760,11 +764,13 @@ subroutine sub2_sink_update
      end do
   end if
   if(changed .and. simple_boundary)call make_boundary_hydro(nlevelmax)
+  end if
 
   ! Sink update (as the end of grow_bondi)
   allocate(dv(1:nsink,1:ndim),dmc(1:nsink))
   dv=0d0; dmc=0d0
   do isink=1,nsink
+     if(.not.lacc)exit
      k=sub2_acc_entry(isink)
      if(k<=0)cycle
      if(.not.sub2_acchas(k))cycle
@@ -781,8 +787,20 @@ subroutine sub2_sink_update
      dMBH_coarse(isink)=dMBH_coarse(isink)+buf(nv*(isink-1)+2)
      dMsmbh(isink)=dMsmbh(isink)+buf(nv*(isink-1)+1)
      dv(isink,1:ndim)=vsink(isink,1:ndim)-vold(1:ndim)
+     call sub2_sat_dv(isink,dv(isink,1:ndim))    ! nbody satellite: its SUB2 orbit too
      dmc(isink)=buf(nv*(isink-1)+1)/dble(ncloud_sink)
   end do
+  ! dynamical friction (SUB2) of the last fine step
+  if(sub2_df_mode/=0)then
+     do isink=1,nsink
+        if(all(sub2_dfdv(1:ndim,isink)==0d0))cycle
+        if(.not.fix_smbh_position)then
+           vsink(isink,1:ndim)=vsink(isink,1:ndim)+sub2_dfdv(1:ndim,isink)
+           dv(isink,1:ndim)=dv(isink,1:ndim)+sub2_dfdv(1:ndim,isink)
+        end if
+        sub2_dfdv(1:ndim,isink)=0d0
+     end do
+  end if
 
   ! Cloud particles: velocity change of the sink, accreted mass shared over the cloud
   do ilevel=levelmin,nlevelmax
@@ -800,7 +818,7 @@ subroutine sub2_sink_update
                  next_part=nextp(ipart)
                  if(is_cloud(typep(ipart)))then
                     isink=-idp(ipart)
-                    if(dmc(isink)>0d0)then
+                    if(dmc(isink)>0d0 .or. any(dv(isink,1:ndim)/=0d0))then
                        vp(ipart,1:ndim)=vp(ipart,1:ndim)+dv(isink,1:ndim)
                        mp(ipart)=mp(ipart)+dmc(isink)
                     end if

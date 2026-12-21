@@ -68,8 +68,9 @@ The first prototype (`subsub/`, commits `4665da5`…`e1d4132`) is deleted. SUB2 
 | After the second gravity half kick | `sub2_src(1)` | New mark. The sources from here to `sub2_fine` (Bondi accretion and others) are given to the grids by `sub2_src(3)`. |
 | After `newdt_fine` | `dtnew(ilevel) = min(dtnew(ilevel), sub2_dtcap)` | Time-step limit from the grids (`sub2_nsub_cap`). A grid needs at most `sub2_nsub_cap` sub-steps per fine step. |
 | Before `godunov_fine` (timer `sub2 - fine`) | `sub2_src(3)`, `sub2_fine(dtnew(ilevel))`, `sub2_sync_flag` | Advances every grid by the fine step, then lists the cells whose face fluxes `godfine1` must keep for the transport exchange. It runs before `godunov_fine`, because `uold` is at `t^n` there: the ghosts see the start of the step. |
-| After `set_uold` | `sub2_sync_cells`, `sub2_sink_update` | Transport exchange: the RAMSES cells next to the grid face get the flux SUB2 computed (active mode). Then the mass the grids accreted is taken from the cells, the sinks are updated, and the feedback is added to the cells. |
+| After `set_uold` | `sub2_sync_cells`, `sub2_sink_update` | Transport exchange: the RAMSES cells next to the grid face get the flux SUB2 computed (active mode). Then the mass the grids accreted is taken from the cells, the sinks are updated, and the feedback is added to the cells. The SUB2 dynamical friction of the hosts (`sub2_dfdv`) is added to `vsink` and the cloud here. |
 | After `cooling_fine` | `sub2_restrict`, `sub2_src(2)` | The covered cells take the mean state of the grid (restriction, `sub2_restrict`). It runs after the cooling of RAMSES, because the grids cool themselves. Then the covered cells get a new mark, summed over the ranks, because of load balancing. |
+| Sink drag (`bondi`/`maximum_accretion`) | `if (drag_part .and. .not. sub2_on) call get_drag_part(ilevel)` | With SUB2 the dynamical friction from stars and dark matter is computed by SUB2 (`sub2_df`, applied in `sub2_sink_update` and in the nbody orbits); the RAMSES drag is not used. This call is skipped whenever `sub2_on`, not only at `nlevelmax`. |
 
 ## `amr/output_amr.f90`
 

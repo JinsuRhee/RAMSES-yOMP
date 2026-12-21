@@ -48,19 +48,40 @@ references). Updated 2026-12-06.
     inside a grid.
 - **Passive scalars** as grid variables: metallicity, dust bins, AGN ejecta markers.
   Only the needed ones, because of cost.
-- **Sink mergers, `sub2_merge = 'nbody'`** (stage 2 done: hand-off, orbit, grid gravity)
-  - Stage 3: accretion and AGN feedback of the satellites inside the host grid
-    (general accretion routine for any point in the grid); their stored AGN energy
-    (`sub2_satfb`) is only released at absorption for now.
+- **Sink mergers, `sub2_merge = 'nbody'`** (stages 2 and 3 done: hand-off, orbit, grid
+  gravity; accretion and AGN feedback of the satellites inside the host grid with the
+  host's models, `sub2_pt_begin`/`sub2_pt_end`)
+  - A satellite outside its host's box gives no AGN feedback (and does not accrete);
+    inside the box it accretes and feeds back with the host's models (decided 2026-12-21).
+    **Write this in the manual.**
+  - Stage 3 limits: the satellite state (`sub2_satst`) lives on the owner rank of the host
+    grid and is lost if that grid changes rank or the host is absorbed by another sink;
+    the satellite's feedback is not in the time step limit (`sub2_dtcap_update`, no
+    energy budget `fb_mbud`); its accretion and feedback cells stop at the grid edge; the
+    models see only the satellite's own mass (host potential not in the Bondi radius or
+    the binding test of `auto`); outside the box a satellite neither accretes nor feeds
+    back (RAMSES accretion stays off).
   - Stage 4: below `sub2_merge_rbin`, a sub-grid binary (hardening by stars and gas, GW
     emission) instead of the immediate absorption.
-  - Analytic dynamical friction from unresolved stars / dark matter (Chandrasekhar).
+  - Dynamical friction (`sub2_df`, done 2026-12-21; RAMSES `drag_part` off with SUB2).
+    Verified only with the analytic Hernquist background (data_merge/D1, D2 against
+    scripts/df_ref.py). Open: the particle background (profiles from RAMSES stars/DM)
+    has no test yet (needs a particle IC, server); cosmological runs (comoving units,
+    aexp) not checked; gas friction outside the host box (Ostriker 1999, b_max = dx_min)
+    not included; the host's own friction with particles uses the mean within the first
+    radius with sub2_df_nmin particles; only the Hernquist potential as analytic background.
   - The host does not get the reaction to the unsoftened satellite force (order q).
   - Satellites are not written to the restart: after a restart they are handed off
     again from `xsink`, `vsink` (stored AGN energy lost).
   - livebc: the RAMSES ghosts hold the softened satellite potential (split, mass and
     sink bc remove its cloud from E).
-  - A satellite does not interact with sinks other than its host.
+  - Flat hierarchy (done): a sink with satellites can be handed off; its satellites move
+    to the new host with their state; satellites of one host attract each other (direct,
+    softened) and merge below `sub2_merge_rbin`. A satellite does not interact with
+    sinks that are not satellites of the same host.
+  - A satellite outside its host's box neither accretes nor feeds back, even a massive
+    one (T1: a 1e7 sink handed off at 4 dx_min of a 1.2e8 sink stops accreting at
+    125 pc). Options: hand off only inside the box, or let RAMSES accrete for it outside.
   - RAMSES moves the satellite cloud on its own orbit between coarse steps (it is
     re-created on the SUB2 orbit at each coarse step).
 - **Later**

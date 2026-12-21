@@ -48,6 +48,7 @@ subroutine sub2_fine_compute(sind, dt)
     msum     = 0.0D0
     nsub     = 0
     macc0    = sub2_array(sind)%acc_m       !! accretion of this fine step -> acc_dmstep
+    if(sub2_nsat > 0) call sub2_sat_fine(sind, dt, .false.)
     lpois    = .true.
 
     !! AGN feedback budget of this fine step: the accreted mass that the time step limit
@@ -146,6 +147,7 @@ subroutine sub2_fine_compute(sind, dt)
             if(sub2_acc_mode == sub2_acc_kang25) call sub2_accrete_kang25(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_custom) call sub2_accrete_custom(sind, dt_sub)
             if(sub2_fb_on) call sub2_feedback(sind, dt_sub)
+            if(sub2_nsat > 0) call sub2_sat_accrete(sind, dt_sub)
             !$omp master
             call lap(sub2_lg_hydro)
             !$omp end master
@@ -180,6 +182,7 @@ subroutine sub2_fine_compute(sind, dt)
             if(sub2_acc_mode == sub2_acc_kang25) call sub2_accrete_kang25(sind, dt_sub)
             if(sub2_acc_mode == sub2_acc_custom) call sub2_accrete_custom(sind, dt_sub)
             if(sub2_fb_on) call sub2_feedback(sind, dt_sub)
+            if(sub2_nsat > 0) call sub2_sat_accrete(sind, dt_sub)
             !$omp master
             call lap(sub2_lg_hydro)
             !$omp end master
@@ -237,6 +240,7 @@ subroutine sub2_fine_compute(sind, dt)
         sub2_array(sind)%acc_dmstep   = sub2_array(sind)%acc_dmstep + (sub2_array(sind)%acc_m - macc0)
         sub2_array(sind)%acc_mdotstep = (sub2_array(sind)%acc_m - macc0)/dt
     end if
+    if(sub2_nsat > 0) call sub2_sat_fine(sind, dt, .true.)
 
     !! Run log counters of this fine step
     sub2_lgstep(sub2_lg_nsub)    = sub2_lgstep(sub2_lg_nsub) + dble(nsub)
@@ -659,7 +663,7 @@ subroutine sub2_accrete(sind, dt)
             p    = max((gam - 1.0D0)*(h(key,5) - ek), rho*smallp)
             wsum = wsum + w
             wrho = wrho + w*rho
-            wm   = wm + w*h(key,2:4)
+            wm   = wm + w*(h(key,2:4) - h(key,1)*sub2_pt_vel)
             wc2  = wc2 + w*gam*p
         end do
         rhom = wrho/wsum
@@ -859,7 +863,7 @@ subroutine sub2_accrete_auto(sind, dt)
             rhos = rhos + rho
             ms   = ms + rho
             c2s  = c2s + gam*p
-            ps   = ps + h(key,2:4)
+            ps   = ps + h(key,2:4) - h(key,1)*sub2_pt_vel
         end do
         rhos = rhos/dble(nsh)
         c2s  = c2s/ms
@@ -925,12 +929,13 @@ subroutine sub2_accrete_auto(sind, dt)
                 rho = h(key,1)
                 if(rho <= smallr) cycle
                 v   = h(key,2:4)/rho
+                p   = max((gam - 1.0D0)*(h(key,5) - 0.5D0*rho*sum(v**2)), rho*smallp)
+                v   = v - sub2_pt_vel               !! relative to the accretion point
                 x   = sub2_accoff(:,n)
                 r   = max(sqrt(r2), 0.5D0*dx)
                 vr  = sum(v*x)/r
                 if(vr >= 0.0D0) cycle
                 ek  = 0.5D0*sum(v**2)
-                p   = max((gam - 1.0D0)*(h(key,5) - rho*ek), rho*smallp)
                 c2  = gam*p/rho
                 ebind = ek + c2 - gm/r
                 if(ebind >= 0.0D0) cycle
@@ -1010,6 +1015,7 @@ subroutine sub2_accrete_kang25(sind, dt)
     real(sub2_dp), dimension(1:3) :: pm
     real(sub2_dp), dimension(1:sub2_nacc) :: frac
     real(sub2_dp), external :: sub2_bondi_alpha
+    real(sub2_dp), external :: sub2_ptdist2
     logical :: lflux
 
     !$omp single
@@ -1034,7 +1040,7 @@ subroutine sub2_accrete_kang25(sind, dt)
             p   = max((gam - 1.0D0)*(h(key,5) - ek), rho*smallp)
             mg  = mg + rho
             wc2 = wc2 + gam*p
-            pm  = pm + h(key,2:4)
+            pm  = pm + h(key,2:4) - h(key,1)*sub2_pt_vel
             nz  = nz + 1
         end do
         c2m  = wc2/mg
@@ -1052,8 +1058,9 @@ subroutine sub2_accrete_kang25(sind, dt)
                     do s=-1, 1, 2
                         e = 0;  e(d) = s
                         nb = sub2_keynto1(i+e(1), j+e(2), k+e(3))
-                        if(sub2_dist2(nb) <= racc2) cycle
-                        fout = fout + dble(s)*0.5D0*(h(key,1+d) + h(nb,1+d))*dx*dx
+                        if(sub2_ptdist2(nb) <= racc2) cycle
+                        fout = fout + dble(s)*0.5D0*(h(key,1+d) + h(nb,1+d) &
+                            & - (h(key,1) + h(nb,1))*sub2_pt_vel(d))*dx*dx
                     end do
                 end do
             end do
@@ -1163,6 +1170,7 @@ subroutine sub2_accrete_custom(sind, dt)
     real(sub2_dp) :: rhos, c2s, v2s, r2k, r2kn, rbh, lam, mdot, fout, dm
     real(sub2_dp), dimension(1:sub2_nacc) :: frac
     real(sub2_dp), external :: sub2_bondi_alpha
+    real(sub2_dp), external :: sub2_ptdist2
     logical :: lflux
 
     !$omp single
@@ -1206,8 +1214,9 @@ subroutine sub2_accrete_custom(sind, dt)
                     do s=-1, 1, 2
                         e = 0;  e(d) = s
                         nb = sub2_keynto1(i+e(1), j+e(2), k+e(3))
-                        if(sub2_dist2(nb) <= racc2) cycle
-                        fout = fout + dble(s)*0.5D0*(h(key,1+d) + h(nb,1+d))*dx*dx
+                        if(sub2_ptdist2(nb) <= racc2) cycle
+                        fout = fout + dble(s)*0.5D0*(h(key,1+d) + h(nb,1+d) &
+                            & - (h(key,1) + h(nb,1))*sub2_pt_vel(d))*dx*dx
                     end do
                 end do
             end do
@@ -1276,7 +1285,7 @@ contains
                 p   = max((gam - 1.0D0)*(hh(key,5) - ek), rho*smallp)
                 ws  = ws + w
                 wr  = wr + w*rho
-                wm  = wm + w*hh(key,2:4)
+                wm  = wm + w*(hh(key,2:4) - hh(key,1)*sub2_pt_vel)
                 wc  = wc + w*gam*p
             end do
             rhos = wr/ws
@@ -1293,7 +1302,7 @@ contains
                 p   = max((gam - 1.0D0)*(hh(key,5) - ek), rho*smallp)
                 mz  = mz + rho
                 wc  = wc + gam*p
-                wm  = wm + hh(key,2:4)
+                wm  = wm + hh(key,2:4) - hh(key,1)*sub2_pt_vel
             end do
             c2s = wc/mz
             v2s = sum((wm/mz)**2)
@@ -1319,7 +1328,7 @@ contains
                 wr  = wr + rho
                 mz  = mz + rho
                 wc  = wc + gam*p
-                wm  = wm + hh(key,2:4)
+                wm  = wm + hh(key,2:4) - hh(key,1)*sub2_pt_vel
             end do
             rhos = wr/dble(nsh)
             c2s  = wc/mz
@@ -1817,3 +1826,268 @@ subroutine sub2_cool(sind, dt)
     sub2_array(sind)%cool_e = sub2_array(sind)%cool_e + de*sub2_info%dx**sub2_ndim
 
 end subroutine sub2_cool
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! nbody satellites (stage 3): accretion and AGN feedback of the satellites of grid
+!! sind that are inside its box, with the models of the host (outside the box a
+!! satellite neither accretes nor feeds back; the energy stored by its former grid is
+!! released by its own feedback once inside, the rest by the host at absorption).
+!! Called by every thread
+!! of the parallel region of sub2_fine_compute after the host's accretion and
+!! feedback: for each satellite the grid fields of the accretion and feedback state
+!! and the cell lists are swapped for the satellite's (sub2_pt_begin), the same
+!! routines run, and the swap is undone (sub2_pt_end). The models then see the
+!! satellite mass, offsets and distances from the satellite, velocities relative to
+!! it, and its RAMSES properties (sub2_sinkarray(sink_ind): spin, jet axis, position
+!! for the RAMSES cells the gas is taken from).
+subroutine sub2_sat_accrete(sind, dt)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: sind
+    real(sub2_dp), intent(in) :: dt
+    integer :: s
+
+    do s=1, sub2_nsat
+        if(sub2_sathost(s) /= sub2_array(sind)%sink_id) cycle
+        !$omp single
+        call sub2_pt_begin(sind, s)
+        !$omp end single
+        if(sub2_pt_on) then
+            if(sub2_acc_mode == sub2_acc_bondi) call sub2_accrete(sind, dt)
+            if(sub2_acc_mode == sub2_acc_auto)  call sub2_accrete_auto(sind, dt)
+            if(sub2_acc_mode == sub2_acc_kang25) call sub2_accrete_kang25(sind, dt)
+            if(sub2_acc_mode == sub2_acc_custom) call sub2_accrete_custom(sind, dt)
+            if(sub2_fb_on) call sub2_feedback(sind, dt)
+            !$omp single
+            call sub2_pt_end(sind, s)
+            !$omp end single
+        end if
+    end do
+end subroutine sub2_sat_accrete
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Swap in satellite s of grid sind (serial): nothing (sub2_pt_on = .false.) if it is
+!! outside the box. Lists: interior cells within the accretion radius (as sub2_init:
+!! sub2_acc_rcells, at least 4 cells for auto and the custom shell sample) and within
+!! sqrt(2) r_fb of the satellite, offsets from it; cells beyond the grid are left out.
+subroutine sub2_pt_begin(sind, s)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: sind, s
+    integer :: js, i, j, k, key, na, nf, ilo(3), ihi(3), d
+    real(sub2_dp) :: bl, lbox, dx, raccl, rmax, r2
+    real(sub2_dp), dimension(1:3) :: dp, x
+    integer, external :: sub2_sink_index
+
+    sub2_pt_on = .false.
+    js = sub2_sink_index(sub2_satid(s))
+    if(js < 1) return
+    bl   = sub2_ramparam%boxlen
+    lbox = sub2_info%boxlen
+    dx   = sub2_info%dx
+    dp   = sub2_satx(:,s) - sub2_sinkarray(sub2_array(sind)%sink_ind)%sink_pos
+    dp   = dp - bl*nint(dp/bl)
+    if(maxval(abs(dp(1:sub2_ndim))) >= 0.5D0*lbox) return
+
+    raccl = 0.0D0
+    if(sub2_acc_mode /= sub2_acc_none) then
+        raccl = sub2_acc_rcells
+        if(sub2_acc_mode == sub2_acc_auto) raccl = max(sub2_acc_rcells, 4.0D0)
+        if(sub2_acc_mode == sub2_acc_custom .and. sub2_acc_smp == sub2_as_shell) raccl = max(sub2_acc_rcells, 4.0D0)
+        raccl = raccl*dx
+    end if
+    rmax = 0.0D0
+    if(sub2_fb_on) rmax = sqrt(2.0D0)*sub2_fbr
+    rmax = max(rmax, raccl)
+    do d=1, 3
+        ilo(d) = max(1, floor((dp(d) + 0.5D0*lbox - rmax)/dx))
+        ihi(d) = min(sub2_nn, ceiling((dp(d) + 0.5D0*lbox + rmax)/dx) + 1)
+    end do
+
+    if(allocated(sub2_pt_acckey)) deallocate(sub2_pt_acckey, sub2_pt_accr2, sub2_pt_accoff)
+    if(allocated(sub2_pt_fbkey)) deallocate(sub2_pt_fbkey, sub2_pt_fboff)
+    na = 0;  nf = 0
+    do k=ilo(3), ihi(3)
+        do j=ilo(2), ihi(2)
+            do i=ilo(1), ihi(1)
+                x  = ((/dble(i), dble(j), dble(k)/) - 0.5D0)*dx - 0.5D0*lbox - dp
+                r2 = sum(x**2)
+                if(sub2_acc_mode /= sub2_acc_none .and. r2 <= raccl**2) na = na + 1
+                if(sub2_fb_on .and. r2 <= 2.0D0*sub2_fbr**2) nf = nf + 1
+            end do
+        end do
+    end do
+    allocate(sub2_pt_acckey(1:na), sub2_pt_accr2(1:na), sub2_pt_accoff(1:3,1:na))
+    allocate(sub2_pt_fbkey(1:nf), sub2_pt_fboff(1:3,1:nf))
+    na = 0;  nf = 0
+    do k=ilo(3), ihi(3)
+        do j=ilo(2), ihi(2)
+            do i=ilo(1), ihi(1)
+                x   = ((/dble(i), dble(j), dble(k)/) - 0.5D0)*dx - 0.5D0*lbox - dp
+                r2  = sum(x**2)
+                key = sub2_keynto1(i, j, k)
+                if(sub2_acc_mode /= sub2_acc_none .and. r2 <= raccl**2) then
+                    na = na + 1
+                    sub2_pt_acckey(na) = key;  sub2_pt_accr2(na) = r2;  sub2_pt_accoff(:,na) = x
+                end if
+                if(sub2_fb_on .and. r2 <= 2.0D0*sub2_fbr**2) then
+                    nf = nf + 1
+                    sub2_pt_fbkey(nf) = key;  sub2_pt_fboff(:,nf) = x
+                end if
+            end do
+        end do
+    end do
+    call swap_lists(na, nf)
+
+    sub2_satst(s)%sink_ind = js
+    call sub2_pt_swap(sub2_array(sind), sub2_satst(s))
+    sub2_pt_off = dp
+    sub2_pt_vel = sub2_satv(:,s) - sub2_array(sind)%vframe
+    sub2_pt_on  = .true.
+
+contains
+    subroutine swap_lists(na, nf)
+        integer, intent(in) :: na, nf
+        integer, dimension(:), allocatable :: ik
+        real(sub2_dp), dimension(:), allocatable :: r1
+        real(sub2_dp), dimension(:,:), allocatable :: r3
+        integer :: nt
+        if(sub2_acc_mode /= sub2_acc_none) then
+            call move_alloc(sub2_acckey, ik);  call move_alloc(sub2_pt_acckey, sub2_acckey);  call move_alloc(ik, sub2_pt_acckey)
+            call move_alloc(sub2_accr2, r1);   call move_alloc(sub2_pt_accr2, sub2_accr2);    call move_alloc(r1, sub2_pt_accr2)
+            call move_alloc(sub2_accoff, r3);  call move_alloc(sub2_pt_accoff, sub2_accoff);  call move_alloc(r3, sub2_pt_accoff)
+            nt = sub2_nacc;  sub2_nacc = na;  sub2_pt_nacc = nt
+        end if
+        if(sub2_fb_on) then
+            call move_alloc(sub2_fbkey, ik);   call move_alloc(sub2_pt_fbkey, sub2_fbkey);    call move_alloc(ik, sub2_pt_fbkey)
+            call move_alloc(sub2_fboff, r3);   call move_alloc(sub2_pt_fboff, sub2_fboff);    call move_alloc(r3, sub2_pt_fboff)
+            nt = sub2_nfb;  sub2_nfb = nf;  sub2_pt_nfb = nt
+        end if
+    end subroutine swap_lists
+end subroutine sub2_pt_begin
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Undo sub2_pt_begin (serial)
+subroutine sub2_pt_end(sind, s)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: sind, s
+    integer, dimension(:), allocatable :: ik
+    real(sub2_dp), dimension(:), allocatable :: r1
+    real(sub2_dp), dimension(:,:), allocatable :: r3
+
+    call sub2_pt_swap(sub2_array(sind), sub2_satst(s))
+    if(sub2_acc_mode /= sub2_acc_none) then
+        call move_alloc(sub2_acckey, ik);  call move_alloc(sub2_pt_acckey, sub2_acckey);  call move_alloc(ik, sub2_pt_acckey)
+        call move_alloc(sub2_accr2, r1);   call move_alloc(sub2_pt_accr2, sub2_accr2);    call move_alloc(r1, sub2_pt_accr2)
+        call move_alloc(sub2_accoff, r3);  call move_alloc(sub2_pt_accoff, sub2_accoff);  call move_alloc(r3, sub2_pt_accoff)
+        sub2_nacc = sub2_pt_nacc
+    end if
+    if(sub2_fb_on) then
+        call move_alloc(sub2_fbkey, ik);   call move_alloc(sub2_pt_fbkey, sub2_fbkey);    call move_alloc(ik, sub2_pt_fbkey)
+        call move_alloc(sub2_fboff, r3);   call move_alloc(sub2_pt_fboff, sub2_fboff);    call move_alloc(r3, sub2_pt_fboff)
+        sub2_nfb = sub2_pt_nfb
+    end if
+    sub2_pt_off = 0.0D0
+    sub2_pt_vel = 0.0D0
+    sub2_pt_on  = .false.
+end subroutine sub2_pt_end
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Exchange the accretion and feedback state of grid g with point state p (self inverse)
+subroutine sub2_pt_swap(g, p)
+    use sub2_commons
+    implicit none
+    type(sub2_gridtype), intent(inout) :: g
+    type(sub2_ptstate), intent(inout) :: p
+    type(sub2_ptstate) :: t
+
+    t%sink_ind = g%sink_ind;  t%sink_mass = g%sink_mass
+    t%acc_m = g%acc_m;  t%acc_mdot = g%acc_mdot;  t%acc_rho = g%acc_rho;  t%acc_c2 = g%acc_c2
+    t%acc_v2 = g%acc_v2;  t%acc_r2k = g%acc_r2k;  t%acc_dmstep = g%acc_dmstep;  t%acc_mdotstep = g%acc_mdotstep
+    t%acc_dmbin = g%acc_dmbin;  t%acc_dpbin = g%acc_dpbin;  t%acc_mdotmax = g%acc_mdotmax;  t%acc_p = g%acc_p
+    t%fb_ewait = g%fb_ewait;  t%fb_esave = g%fb_esave;  t%fb_ejet = g%fb_ejet;  t%fb_mjet = g%fb_mjet
+    t%fb_du = g%fb_du;  t%fb_mprev = g%fb_mprev;  t%fb_x = g%fb_x;  t%fb_e = g%fb_e
+    t%fb_mdp = g%fb_mdp;  t%fb_mbud = g%fb_mbud;  t%fb_mdef = g%fb_mdef
+    t%macc0 = p%macc0
+
+    g%sink_ind = p%sink_ind;  g%sink_mass = p%sink_mass
+    g%acc_m = p%acc_m;  g%acc_mdot = p%acc_mdot;  g%acc_rho = p%acc_rho;  g%acc_c2 = p%acc_c2
+    g%acc_v2 = p%acc_v2;  g%acc_r2k = p%acc_r2k;  g%acc_dmstep = p%acc_dmstep;  g%acc_mdotstep = p%acc_mdotstep
+    g%acc_dmbin = p%acc_dmbin;  g%acc_dpbin = p%acc_dpbin;  g%acc_mdotmax = p%acc_mdotmax;  g%acc_p = p%acc_p
+    g%fb_ewait = p%fb_ewait;  g%fb_esave = p%fb_esave;  g%fb_ejet = p%fb_ejet;  g%fb_mjet = p%fb_mjet
+    g%fb_du = p%fb_du;  g%fb_mprev = p%fb_mprev;  g%fb_x = p%fb_x;  g%fb_e = p%fb_e
+    g%fb_mdp = p%fb_mdp;  g%fb_mbud = p%fb_mbud;  g%fb_mdef = p%fb_mdef
+
+    p = t
+end subroutine sub2_pt_swap
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Squared distance of cell key from the accretion point (the grid centre, or the
+!! satellite while sub2_pt_on)
+real(sub2_dp) function sub2_ptdist2(key)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: key
+    real(sub2_dp), dimension(1:3) :: x
+    if(.not. sub2_pt_on) then
+        sub2_ptdist2 = sub2_dist2(key)
+        return
+    end if
+    x(1) = (dble(sub2_key1tox(key)) - 0.5D0)*sub2_info%dx - 0.5D0*sub2_info%boxlen
+    x(2) = (dble(sub2_key1toy(key)) - 0.5D0)*sub2_info%dx - 0.5D0*sub2_info%boxlen
+    x(3) = (dble(sub2_key1toz(key)) - 0.5D0)*sub2_info%dx - 0.5D0*sub2_info%boxlen
+    sub2_ptdist2 = sum((x - sub2_pt_off)**2)
+end function sub2_ptdist2
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Satellites of grid sind at the start (lend = .false.) and the end (lend = .true.) of
+!! its fine step (serial, owner rank): state of the fine step as sub2_fine_update and
+!! sub2_fine_compute set it for the grid (mass, rate limit, feedback mode, no energy
+!! budget: the time step limit of sub2_dtcap_update counts the host only), then the
+!! mass accreted in the fine step (acc_dmstep, acc_mdotstep).
+subroutine sub2_sat_fine(sind, dt, lend)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: sind
+    real(sub2_dp), intent(in) :: dt
+    logical, intent(in) :: lend
+    integer :: s, js
+    integer, external :: sub2_sink_index
+
+    do s=1, sub2_nsat
+        if(sub2_sathost(s) /= sub2_array(sind)%sink_id) cycle
+        js = sub2_sink_index(sub2_satid(s))
+        if(js < 1) cycle
+        associate(p => sub2_satst(s))
+        if(.not. lend) then
+            p%sink_ind    = js
+            p%sink_mass   = sub2_sinkarray(js)%sink_mass
+            p%acc_mdotmax = sub2_sinkarray(js)%mdot_max
+            p%macc0       = p%acc_m
+            p%fb_mbud     = huge(1.0D0)
+            if(sub2_fb_on) then
+                p%fb_mprev = p%acc_m
+                p%fb_x = huge(1.0D0)
+                if(sub2_sinkarray(js)%mdot_edd > 0.0D0) p%fb_x = p%acc_mdotstep/sub2_sinkarray(js)%mdot_edd
+                if(p%fb_esave > 0.0D0) p%acc_mdotmax = 0.0D0
+            end if
+        else if(sub2_acc_mode /= sub2_acc_none .and. dt > 0.0D0) then
+            p%acc_dmstep   = p%acc_dmstep + (p%acc_m - p%macc0)
+            p%acc_mdotstep = (p%acc_m - p%macc0)/dt
+        end if
+        end associate
+    end do
+end subroutine sub2_sat_fine

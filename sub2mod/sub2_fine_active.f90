@@ -38,10 +38,10 @@ subroutine sub2_acc_handover()
     implicit none
 
     integer, parameter :: nv = 75                   !! has, dm, mdot, dmbin(1:8), fb_du(1:5,1:8), dpbin(1:3,1:8)
-    integer :: i, k, n, b
+    integer :: i, k, n, b, s
     real(sub2_dp), dimension(1:3) :: vf
     real(sub2_dp), dimension(1:5) :: du
-    integer, external :: sub2_sink_entry
+    integer, external :: sub2_sink_entry, sub2_sink_index
     real(sub2_dp), dimension(:), allocatable :: buf
 #ifndef WITHOUTMPI
     integer :: info
@@ -76,6 +76,25 @@ subroutine sub2_acc_handover()
             buf(nv*(k-1)+12+5*(b-1):nv*(k-1)+16+5*(b-1)) = du
             !! momentum of the removed mass, grid frame -> lab
             buf(nv*(k-1)+52+3*(b-1):nv*(k-1)+54+3*(b-1)) = sub2_array(i)%acc_dpbin(:,b) + sub2_array(i)%acc_dmbin(b)*vf
+        end do
+        !! nbody satellites of this grid (state on this rank, sub2_satst; same frame)
+        do s=1, sub2_nsat
+            if(sub2_sathost(s) /= sub2_array(i)%sink_id) cycle
+            k = sub2_sink_index(sub2_satid(s))
+            if(k < 1 .or. k > n) cycle
+            associate(p => sub2_satst(s))
+            buf(nv*(k-1)+1)  = 1.0D0
+            buf(nv*(k-1)+2)  = p%acc_dmstep
+            buf(nv*(k-1)+3)  = p%acc_mdotstep
+            buf(nv*(k-1)+4:nv*(k-1)+11) = p%acc_dmbin
+            do b=1, 8
+                du      = p%fb_du(:,b)
+                du(5)   = du(5) + sum(du(2:4)*vf) + 0.5D0*du(1)*sum(vf**2)
+                du(2:4) = du(2:4) + du(1)*vf
+                buf(nv*(k-1)+12+5*(b-1):nv*(k-1)+16+5*(b-1)) = du
+                buf(nv*(k-1)+52+3*(b-1):nv*(k-1)+54+3*(b-1)) = p%acc_dpbin(:,b) + p%acc_dmbin(b)*vf
+            end do
+            end associate
         end do
     end do
 
@@ -123,6 +142,14 @@ subroutine sub2_acc_take(k)
             sub2_array(i)%acc_dmbin  = 0.0D0
             sub2_array(i)%acc_dpbin  = 0.0D0
             sub2_array(i)%fb_du      = 0.0D0
+        end if
+    end do
+    do i=1, sub2_nsat
+        if(sub2_satid(i) == sub2_accid(k)) then
+            sub2_satst(i)%acc_dmstep = 0.0D0
+            sub2_satst(i)%acc_dmbin  = 0.0D0
+            sub2_satst(i)%acc_dpbin  = 0.0D0
+            sub2_satst(i)%fb_du      = 0.0D0
         end if
     end do
 

@@ -122,6 +122,9 @@ subroutine sub2_fine_update()
     !!          then sink mergers (absorbed sinks and new satellites lose their grid here)
     if(sub2_mrg_mode == sub2_mrg_nbody) call sub2_nbody_step()
     if(sub2_mrg_mode == sub2_mrg_inherit .or. sub2_mrg_mode == sub2_mrg_nbody) call sub2_merge_check()
+    !!----- 1b. dynamical friction on the hosts over the last fine step (sub2_df; applied to
+    !!          RAMSES by sub2_sink_update)
+    if(sub2_df_mode /= 0) call sub2_df_hosts()
 
     do i=1, sub2_info%indend
         j = sub2_array(i)%sink_ind
