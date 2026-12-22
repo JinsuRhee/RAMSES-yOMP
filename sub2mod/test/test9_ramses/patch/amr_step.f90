@@ -447,6 +447,7 @@ recursive subroutine amr_step(ilevel,icount)
      call t9_pden(ilevel)                 ! TEST ONLY (test9_ramses)
      call sub2_src(3)                 ! SUB2: sources in the covered cells, to the grids
      call sub2_fine(dtnew(ilevel))
+     call t9_bnd(dtnew(ilevel))           ! TEST ONLY (test9_ramses): inflow boundary (Galilean test)
      call sub2_sync_flag              ! SUB2: cells whose face fluxes godfine1 keeps (sub2_active)
   end if
 

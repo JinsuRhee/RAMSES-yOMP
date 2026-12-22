@@ -732,3 +732,62 @@ subroutine t9_rhocheck()
      close(ilun)
   end if
 end subroutine t9_rhocheck
+!!-----
+!! TEST ONLY (test9_ramses): inflow boundary of the SUB2 grid (Galilean test), after sub2_fine,
+!!   every rank writes t9_bnd_<rank>.txt, one line per grid and fine step, over the ghosts of
+!!   the x-min face (the upstream face of the Galilean test):
+!!   t, dt, sink id, <rho> of the undepleted ghosts (ghyd0), <gscl> (depletion factor of the last
+!!   sub-step), inflow mass in the sink frame (-sum bflux), inflow mass in the lab frame
+!!   (-sum (bflux + gvn bstate), what the depletion counts), and the same for the x-max face.
+!!-----
+subroutine t9_bnd(dtf)
+  use amr_parameters, only: dp
+  use amr_commons, only: t, myid
+  use sub2_commons
+  implicit none
+  real(dp), intent(in) :: dtf
+  integer :: ig, n, key, ix, iy, iz, ilun, s
+  real(dp), dimension(1:2) :: nr, rho0, scl, msf, mlab
+  character(len=8) :: cid
+  logical :: ex, dep
+  if(.not. sub2_on) return
+  write(cid, '(i5.5)') myid
+  inquire(file='t9_bnd_'//trim(cid)//'.txt', exist=ex)
+  if(ex) then
+     open(newunit=ilun, file='t9_bnd_'//trim(cid)//'.txt', status='old', position='append', action='write')
+  else
+     open(newunit=ilun, file='t9_bnd_'//trim(cid)//'.txt', status='new', action='write')
+     write(ilun,'(a)') '# t dt sink_id  [x-min: <rho_ghost0> <gscl> m_in(sink frame) m_in(lab)]  [x-max: same]'
+  end if
+  do ig=1, sub2_info%indend
+     associate(g => sub2_array(ig))
+     dep = allocated(g%gdon)
+     nr = 0; rho0 = 0; scl = 0; msf = 0; mlab = 0
+     do n=1, sub2_nghost
+        key = sub2_ghostkey(n)
+        ix = sub2_key1tox(key); iy = sub2_key1toy(key); iz = sub2_key1toz(key)
+        if(iy < 1 .or. iy > sub2_nn .or. iz < 1 .or. iz > sub2_nn) cycle
+        if(ix == 0) then
+           s = 1
+        else if(ix == sub2_nn + 1) then
+           s = 2
+        else
+           cycle
+        end if
+        nr(s) = nr(s) + 1
+        rho0(s) = rho0(s) + g%hydro(key,1)
+        if(dep) then
+           rho0(s) = rho0(s) - g%hydro(key,1) + g%ghyd0(n,1)
+           scl(s) = scl(s) + g%gscl(n)
+           mlab(s) = mlab(s) - (g%bflux(n,1) + g%gvn(n)*g%bstate(n,1))
+        else
+           scl(s) = scl(s) + 1.0d0
+        end if
+        msf(s) = msf(s) - g%bflux(n,1)
+     end do
+     write(ilun,'(2es14.6,i6,8es14.6)') t, dtf, g%sink_id, &
+          (rho0(s)/max(nr(s),1.0d0), scl(s)/max(nr(s),1.0d0), msf(s), mlab(s), s=1,2)
+     end associate
+  end do
+  close(ilun)
+end subroutine t9_bnd

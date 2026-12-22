@@ -114,8 +114,13 @@ module sub2_parameters
     !! its ghosts get rho and P (and their slopes) x s = max(0, 1 - m_in/(f M_b)),
     !! v and T kept (s <= 1: no change for an outflow). f = sub2_bc_deplete; 0.5 = the
     !! mass limit of sub2_sync_cells (a donor gives at most half its mass per fine
-    !! step). 0: off.  [default 0.5]
-    real(kind(1.0D0)) ::sub2_bc_deplete = 0.5D0
+    !! step). 0: off.  [default 0]
+    !! Off by default (Galilean test, 2026-12-22): b ignores the RAMSES inflow that refills
+    !! it during the fine step, so a steady flow across the RAMSES mesh loses ~(v dt/dx_R)/f
+    !! of its ghost density (-21% inflow, -20% accretion at Mach 2), and only box faces lying
+    !! on a RAMSES cell face count, so it switches with the position of the sink in its cell.
+    !! The donor limit of sub2_sync_cells (pending transfers) keeps the cells positive.
+    real(kind(1.0D0)) ::sub2_bc_deplete = 0.0D0
 
     !! Poisson solver (sub2_fine_potential.f90)
     !!   'sor' : red-black successive over-relaxation

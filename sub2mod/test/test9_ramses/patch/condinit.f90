@@ -13,6 +13,8 @@
 !!   t9_hyd = .true. with RAMSES gravity_type < 0 (external analytic potential, sub2_extpot):
 !!   isothermal hydrostatic gas in that potential, rho = rho0 exp(-gamma (phi_ext - phi_c)/cs^2),
 !!   phi_c at the centre of the potential, the same cs everywhere (default .false.).
+!!   t9_vbulk(1:3): uniform bulk velocity added to the gas (code units, default 0); used by the
+!!   Galilean-invariance test (gas moving past a sink at rest vs. a sink moving through gas at rest).
 !!-----
 subroutine condinit(x,u,dx,nn)
   use amr_parameters
@@ -30,7 +32,8 @@ subroutine condinit(x,u,dx,nn)
   real(dp),save::t9_mach=2.0d0, t9_kmin=1.0d0, t9_kmax=2.0d0, t9_zeta=1.0d0, t9_rho0=1.0d0, t9_cs=1.0d0
   integer,save::t9_seed=12345
   logical,save::t9_hyd=.false.
-  namelist/t9_params/t9_mach, t9_kmin, t9_kmax, t9_zeta, t9_seed, t9_rho0, t9_cs, t9_hyd
+  real(dp),dimension(1:3),save::t9_vbulk=0.0d0
+  namelist/t9_params/t9_mach, t9_kmin, t9_kmax, t9_zeta, t9_seed, t9_rho0, t9_cs, t9_hyd, t9_vbulk
   real(dp)::pe, pc, fr
   real(dp),dimension(1:3)::ge, xx
   real(dp),dimension(1:10)::par
@@ -101,7 +104,7 @@ subroutine condinit(x,u,dx,nn)
      end if
      q(i,1) = t9_rho0*fr
      q(i,ndim+2) = t9_rho0*fr*t9_cs**2/gamma
-     q(i,2:ndim+1) = 0.0d0
+     q(i,2:ndim+1) = t9_vbulk(1:ndim)
      do m=1,nmode
         th = 2.0d0*pi*sum(kv(1:ndim,m)*x(i,1:ndim))/boxlen
         e3 = cmplx(cos(th), sin(th), kind=dp)

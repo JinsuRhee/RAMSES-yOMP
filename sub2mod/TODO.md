@@ -164,6 +164,12 @@ references). Updated 2026-12-21.
   per-rank files (amr, hydro, part, sink, `sub2_<n>.out<rank>`) are read
   with `group_<g>/` and are fine. Fix both the same way (rank-1 files always in
   `output_N/`); report the RAMSES part upstream. Not used by NC (no `IOGROUPSIZEREP`).
+- **Open (`drag_part = .false.`):** `init_sink` allocates `DF_factor`, `DF_factor_new` and
+  `DF_factor_all` only when `drag_part` is on, but `grow_bondi` always resets
+  `DF_factor_new = 0` (`sink_particle.f90:2778`): segfault in the first fine step
+  (found in the Galilean test, 2026-12-22). Work-around: `drag_part = .true.` (with
+  `sub2_smbh`, `get_drag_part` is skipped, so no effect on SUB2 sinks). Fix: allocate always,
+  or guard the reset with `if(drag_part)`; check the other `DF_factor*` uses. To report upstream.
 - **Fixed:** `average_density` read `uold(:, ivar_refine = -1)`. To report upstream.
 - **Fixed:** `bin/Makefile` did not include the Makefiles of the patch folders.
 
