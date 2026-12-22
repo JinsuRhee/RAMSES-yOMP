@@ -70,13 +70,13 @@ The first prototype (`subsub/`, commits `4665da5`…`e1d4132`) is deleted. SUB2 
 | Before `godunov_fine` (timer `sub2 - fine`) | `sub2_src(3)`, `sub2_fine(dtnew(ilevel))`, `sub2_sync_flag` | Advances every grid by the fine step, then lists the cells whose face fluxes `godfine1` must keep for the transport exchange. It runs before `godunov_fine`, because `uold` is at `t^n` there: the ghosts see the start of the step. |
 | After `set_uold` | `sub2_sync_cells`, `sub2_sink_update` | Transport exchange: the RAMSES cells next to the grid face get the flux SUB2 computed (active mode). Then the mass the grids accreted is taken from the cells, the sinks are updated, and the feedback is added to the cells. The SUB2 dynamical friction of the hosts (`sub2_dfdv`) is added to `vsink` and the cloud here. |
 | After `cooling_fine` | `sub2_restrict`, `sub2_src(2)` | The covered cells take the mean state of the grid (restriction, `sub2_restrict`). It runs after the cooling of RAMSES, because the grids cool themselves. Then the covered cells get a new mark, summed over the ranks, because of load balancing. |
-| Sink drag (`bondi`/`maximum_accretion`) | `if (drag_part .and. .not. sub2_on) call get_drag_part(ilevel)` | With SUB2 the dynamical friction from stars and dark matter is computed by SUB2 (`sub2_df`, applied in `sub2_sink_update` and in the nbody orbits); the RAMSES drag is not used. This call is skipped whenever `sub2_on`, not only at `nlevelmax`. |
+| Sink drag (`bondi`/`maximum_accretion`) | `if (drag_part .and. .not. (sub2_on .and. sub2_smbh)) call get_drag_part(ilevel)` | With SUB2 the dynamical friction from stars and dark matter is computed by SUB2 (`sub2_df`, applied in `sub2_sink_update` and in the nbody orbits); the RAMSES drag is not used. This call is skipped whenever SUB2 takes the SMBH sinks (`sub2_on` and `sub2_smbh`), not only at `nlevelmax`. |
 
 ## `amr/output_amr.f90`
 
 `dump_all`
 - **Change:** `if(sub2_on) call sub2_restart_write(filedir, nchar)`.
-- **Reason:** writes the grids, the task controller and the auxiliary state into every RAMSES output, as restart files.
+- **Reason:** writes the grids (with their accretion and feedback state) and the replicated state (task controller, pending transfers, satellites) into every RAMSES output, as restart files.
 
 ## `hydro/godunov_fine.f90`
 
@@ -90,9 +90,9 @@ The first prototype (`subsub/`, commits `4665da5`…`e1d4132`) is deleted. SUB2 
 |---|---|---|
 | `make_sink` | No new sink in a cell a grid covers: `sub2_covered`. | That gas belongs to the grid, and a sink there would be a second sink inside the grid. |
 | `average_density` | **Bug fix:** `ivar_refine <= 0` is tested before `uold(:,ivar_refine)` is read (variable `okref`). | Fortran may evaluate both operands of `.or.`. With the default `ivar_refine = -1`, every Bondi run without `&REFINE_PARAMS` read `uold(:,-1)` and crashed. This applies with or without SUB2 and should be reported upstream. |
-| `grow_bondi` | For a sink with a grid (`sub2_has_grid`), `dMBHoverdt` is the SUB2 rate of the last fine step (`sub2_grid_mdot`). `call sub2_spin_mass(dMsmbh_all)` adds the mass the grids gave the sink. | The Eddington ratio, the AGN mode, the spin evolution and the outputs need the rate of SUB2, which does the accretion. |
-| `accrete_bondi` | For a sink with a grid, `acc_mass = 0`, and the sink mass and momentum are not updated here. The drag is kept. | `accrete_sub2` (in `sub2_sink.f90`) takes the mass SUB2 removed from the cells it was in. Accreting here as well would count the mass twice. |
-| `AGN_feedback` | With `sub2_fb_on`, a sink with a grid is skipped (`sub2_skip`): no blast, and `EsaveAGN = 0`. | The feedback is done inside the grid (`sub2_feedback`), and `feedback_sub2` adds it to the RAMSES cells. |
+| `grow_bondi` | For an SMBH sink of SUB2 (`sub2_sink_role`), `dMBHoverdt` is the SUB2 rate of the last fine step (`sub2_grid_mdot`). `call sub2_spin_mass(dMsmbh_all)` adds the mass the grids gave the sink. | The Eddington ratio, the AGN mode, the spin evolution and the outputs need the rate of SUB2, which does the accretion. |
+| `accrete_bondi` | For an SMBH sink of SUB2 (`sub2_sink_role`), `acc_mass = 0`, and the sink mass and momentum are not updated here, and the RAMSES gas drag (`drag`) is not applied. | `accrete_sub2` (in `sub2_sink.f90`) takes the mass SUB2 removed from the cells it was in. Accreting here as well would count the mass twice. With `sub2_accretion = 'none'` the sink does not accrete at all. |
+| `AGN_feedback` | An SMBH sink of SUB2 (`sub2_sink_role`) is skipped (`sub2_skip`): no blast, and `EsaveAGN = 0`. When every sink is one, the routine returns after the `sinkprops` and drag outputs, with only the bookkeeping (`dMsmbh`, `Esave`, `Efeed`, `dMBH_coarse`, `dMEd_coarse` set to 0). | With `sub2_smbh` the AGN feedback of these sinks is done inside the grid only (`sub2_feedback`), and `feedback_sub2` adds it to the RAMSES cells; with `sub2_accretion = 'none'` there is none. The early return saves `average_AGN`, `AGN_blast` and the virtual-boundary updates of every level. |
 | `create_sink` | With `sub2_on`, calls `sub2_nbody_fixsink` after `update_sink_position_velocity`. | `sub2_merge = 'nbody'`: the satellite cloud follows the SUB2 orbit, not the RAMSES one. |
 | `merge_sink` | With `sub2_on` and `sub2_merge /= 'ramses'`, its own criterion (`rmerge dx_min`, `vrel_merge`) is off: two sinks merge when they have the same root (`sub2_merge_root`), i.e. when SUB2 absorbed one into the other during the coarse step (`sub2_merge_check`). The root keeps its id, age and position; mass, momentum, spin, `dMsmbh` and `Esave` are combined as before. | Sinks move at every fine step, so SUB2 checks the pairs there: grids must not overlap (they would hold the same gas twice), and the main grid must not jump to the centre of mass. |
 
@@ -108,9 +108,10 @@ These are the RAMSES-side routines of the coupling. Unlike the core, they use th
 
 | Routine | Called from | Does |
 |---|---|---|
+| `sub2_sink_role` (sub2_comm.f90) | `grow_bondi`, `accrete_sink`, `AGN_feedback`, `sub2_coarse` | Role of a sink for SUB2: none (RAMSES as without SUB2), SMBH sink of SUB2 (`sub2_smbh`: accretion, AGN feedback, DF and mergers by SUB2; RAMSES moves it), star-formation sink of SUB2 (`sub2_star`, no such sinks yet). |
 | `sub2_has_grid`, `sub2_grid_mdot`, `sub2_acc_entry` | `sink_particle.f90` | Tell whether a sink accretes in a grid, and its rate. A sink absorbed in this coarse step (`sub2_absorbed`) counts as having a grid with rate 0: no RAMSES accretion or AGN feedback until it is merged. |
 | `sub2_merge_root`, `sub2_absorbed` | `merge_sink`, `sub2_has_grid` | The sink that absorbed a sink in this coarse step (SUB2 mergers). |
-| `sub2_is_sat` | `sub2_has_grid`, `sub2_grid_mdot` | `sub2_merge = 'nbody'`: the sink is a satellite whose orbit SUB2 integrates. It has no grid and, for now, neither accretes nor feeds back (counts as having a grid, rate 0). |
+| `sub2_is_sat` | `sub2_has_grid`, `sub2_grid_mdot` | `sub2_merge = 'nbody'`: the sink is a satellite whose orbit SUB2 integrates. It has no grid; inside the host box it accretes and feeds back with the host model (outside: neither). |
 | `sub2_nbody_fixsink` | `create_sink` | After `update_sink_position_velocity` (which takes the RAMSES cloud mean), puts each satellite back on its SUB2 orbit, so that `create_cloud_from_sink` re-creates its cloud there. |
 | `sub2_setsink` (`sub2_comm.f90`) | `sub2_nbody_step` | Writes the SUB2 position and velocity of a satellite into `xsink`, `vsink` at every fine step. |
 | `sub2_spin_mass` | `grow_bondi` | Black-hole mass gained through the grids, for `growspin`. |

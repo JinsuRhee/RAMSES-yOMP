@@ -771,7 +771,8 @@ subroutine sub2_init_readparam()
         write(*,'(3A,2(A,L2),1P,A,E10.3,A,I5,A,E10.3)') ' SUB2 DF: ', trim(adjustl(sub2_df)), '', '   analytic', sub2_df_ana, &
             & '   particles', sub2_df_par, '   rmax/dx_min =', sub2_df_rmax, '   nmin =', sub2_df_nmin, '   lnL =', sub2_df_lnlam
         if(sub2_mrg_mode == sub2_mrg_nbody) write(*,'(A,L2)') ' SUB2 DF: gas friction of satellites outside the box', sub2_df_gas
-        if(sub2_ramparam%drag_part) write(*,'(A)') ' SUB2 DF: RAMSES drag_part is not used with sub2_on (SUB2 computes the friction)'
+        if(sub2_ramparam%drag_part .and. sub2_smbh) write(*,'(A)') &
+            & ' SUB2 DF: RAMSES drag_part is not used with sub2_smbh (SUB2 computes the friction)'
     end if
 
     select case(trim(adjustl(sub2_visc)))
@@ -845,8 +846,35 @@ subroutine sub2_init_readparam()
         end if
     end if
 
-    !! AGN feedback inside the grid: with the accretion of SUB2 and RAMSES sink_AGN
-    sub2_fb_on = sub2_acc_mode /= sub2_acc_none .and. sub2_ramparam%sink_agn
+    !! Sinks SUB2 takes (sub2_smbh, sub2_star)
+    if(.not. sub2_smbh .and. .not. sub2_star) then
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_on needs sub2_smbh or sub2_star', 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end if
+    if(sub2_smbh) then
+        !! RAMSES must take the accretion path that leaves the SUB2 sinks to SUB2
+        !! (grow_bondi; grow_jeans would accrete onto them)
+        if(.not. sub2_ramparam%bondi) then
+            if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_smbh needs RAMSES bondi = .true.', 'sub2_init_readparam')
+            call sub2_cleanstop()
+        end if
+    else
+        !! SMBH sinks left to RAMSES: no grid, RAMSES mergers and drag
+        sub2_mrg_mode = sub2_mrg_ramses
+        sub2_df_mode  = 0
+    end if
+    if(sub2_ramparam%myid .eq. 1) then
+        write(*,'(A,2(A,L2))') ' SUB2 sinks:', '   sub2_smbh', sub2_smbh, '   sub2_star', sub2_star
+        if(sub2_smbh) write(*,'(A)') ' SUB2 sinks: SMBH accretion and AGN feedback by SUB2 only'
+        if(sub2_smbh .and. sub2_acc_mode == sub2_acc_none) write(*,'(A)') &
+            & ' SUB2 sinks: sub2_accretion = none: the SMBH sinks do not accrete'
+        if(.not. sub2_smbh) write(*,'(A)') ' SUB2 sinks: SMBH sinks left to RAMSES (sub2_merge = ramses, sub2_df = none)'
+        if(sub2_star) write(*,'(A)') ' SUB2 sinks: RAMSES-yOMP has no star-formation sinks: sub2_star gives no grid'
+    end if
+
+    !! AGN feedback inside the grid: SMBH sinks of SUB2, with the accretion of SUB2 and
+    !! RAMSES sink_AGN
+    sub2_fb_on = sub2_smbh .and. sub2_acc_mode /= sub2_acc_none .and. sub2_ramparam%sink_agn
     !! AGN parameters of the grids: sub2_agn_* when set, else the RAMSES value
     sub2_agn%x_floor = own(sub2_agn_xfloor,  sub2_ramparam%x_floor)
     sub2_agn%eagn_t  = own(sub2_agn_eff_t,   sub2_ramparam%eagn_t)

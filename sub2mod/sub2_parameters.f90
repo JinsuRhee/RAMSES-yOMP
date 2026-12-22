@@ -9,6 +9,19 @@ module sub2_parameters
     integer ::sub2_nn = 4                        ! # of cells in one direction
     integer ::sub2_ndim = 3                      ! # of dimensions
 
+    !! Which RAMSES sinks SUB2 takes (sub2_sink_role, sub2_comm.f90)
+    !!   sub2_smbh : SMBH sinks. SUB2 then does all their accretion and AGN feedback
+    !!               (RAMSES none of it; with sub2_accretion = 'none' they do not
+    !!               accrete at all), their dynamical friction (sub2_df) and their
+    !!               mergers (sub2_merge); RAMSES still moves them.
+    !!               .false.: RAMSES does the SMBH sinks as without SUB2 (no grid;
+    !!               sub2_merge = 'ramses' and sub2_df = 'none' are set).
+    !!   sub2_star : star-formation sinks. RAMSES-yOMP has no such sinks yet: no grid
+    !!               comes from it (placeholder for the planned use).
+    !!   At least one of them must be .true.
+    logical ::sub2_smbh = .true.
+    logical ::sub2_star = .false.
+
     !! Initial distribution of the host cell gas over the grid (sub2_set_ic)
     !!   0 : uniform (host cell values in every cell)
     !!   1 : centrally concentrated, mass weight w = (1 + r^2/rc^2)^(-alpha)
@@ -377,7 +390,7 @@ module sub2_parameters
     !!                  gas feels the satellite as a Plummer point (its RAMSES cloud is
     !!                  removed from the grid source and, split/mass/sink bc, from E).
     !!              Dynamical friction from sub2_df (inside and outside). Satellite state
-    !!              on every rank at each coarse step and in the restart (sub2_sat_*.out).
+    !!              on every rank at each coarse step and in the restart (sub2_task_*.out).
     !!              Satellites of one host attract each other (softened points). Inside
     !!              the host box a satellite accretes and feeds back with the models of
     !!              the host (sub2_accretion, AGN feedback), outside it does neither (RAMSES
@@ -436,7 +449,7 @@ module sub2_parameters
     !! Real kind
     integer, parameter::sub2_dp = kind(1.0D0)  ! Double precision
 
-    namelist/sub2_params/sub2_on,sub2_debug,sub2_nn,sub2_ndim, &
+    namelist/sub2_params/sub2_on,sub2_debug,sub2_nn,sub2_ndim,sub2_smbh,sub2_star, &
         & sub2_ic_type,sub2_ic_rc,sub2_ic_alpha, &
         & sub2_debug_bc, sub2_bc_massnb, sub2_mp_lmax, sub2_mp_exact, sub2_bc_tinterp, sub2_bc_atm, sub2_bc_deplete, sub2_restart_dir, &
         & sub2_poisson_type, sub2_poisson_tol, sub2_poisson_maxiter, sub2_poisson_every, sub2_time_integ, &

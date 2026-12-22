@@ -2740,7 +2740,7 @@ subroutine grow_bondi(ilevel)
   real(dp),dimension(1:3)::velocity
   real(dp)::fourpi,prefact
   real(dp)::r_bondi,r_acc
-  logical,external::sub2_has_grid       ! SUB2, sub2mod/sub2_sink.f90
+  integer,external::sub2_sink_role      ! SUB2, sub2mod/sub2_comm.f90
   real(dp),external::sub2_grid_mdot     ! SUB2
 
   ! OMP
@@ -2871,9 +2871,9 @@ subroutine grow_bondi(ilevel)
      endif
      ! Force accretion at Eddington (MT)
      if(dMBHoverdt(isink)/dMEdoverdt(isink) .lt. X_floor)dMBHoverdt(isink)=f_bondi*dMBHoverdt(isink)
-     ! SUB2: a sink with a grid accretes in SUB2 (sub2_sink_update); its rate
-     ! is that of its last fine step (for the AGN mode, the spin and the outputs)
-     if(sub2_has_grid(isink))dMBHoverdt(isink)=sub2_grid_mdot(isink)
+     ! SUB2: an SMBH sink of SUB2 (sub2_smbh) accretes in SUB2 (sub2_sink_update);
+     ! its rate is that of its last fine step (0 with sub2_accretion = 'none')
+     if(sub2_sink_role(isink)==1)dMBHoverdt(isink)=sub2_grid_mdot(isink)
      c_avgptr(isink)=dsqrt(c2mean)
      d_avgptr(isink)=density
 
@@ -3097,8 +3097,8 @@ subroutine accrete_bondi(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,seed,isink
   integer ,dimension(1:nvector)::igrid,icell,indp,kg
   real(dp),dimension(1:3)::skip_loc
   real(dp)::floorB,d_ini,dmsink
-  logical::sub2grid   ! SUB2: this sink has a grid that accretes
-  logical,external::sub2_has_grid
+  logical::sub2grid   ! SUB2: SMBH sink of SUB2 (accretes in SUB2, or not at all)
+  integer,external::sub2_sink_role
   real(dp)::dx_min
   integer ::counter
   real(dp)::dmom,ekk,dvdrag,vnorm_rel,factor,mach,alpha,cgas,fudge,factG,mach_factor,max_factor
@@ -3282,9 +3282,10 @@ subroutine accrete_bondi(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,seed,isink
      end if
   end do
 
-  ! SUB2: a sink with a grid does not accrete here (accrete_sub2 takes the
-  ! mass removed by the grid from the cells it was in); the drag below is kept
-  sub2grid=sub2_has_grid(isink)
+  ! SUB2: an SMBH sink of SUB2 (sub2_smbh) does not accrete here (accrete_sub2 takes
+  ! the mass removed by the grid from the cells it was in; none with
+  ! sub2_accretion = 'none'); no RAMSES gas drag either
+  sub2grid=sub2_sink_role(isink)==1
 
   ! Init temporal arrays
   dMBH_coarse_add=0d0; dMEd_coarse_add=0d0; dMsmbh_add=0d0; msink_add=0d0; vsink_add=0d0
@@ -3427,7 +3428,8 @@ subroutine accrete_bondi(ind_grid,ind_part,ind_grid_part,ng,np,ilevel,seed,isink
         end do
 
         ! Only use gas drag when scale radius is unresolved
-        if(drag .and. rg_scale(isink) <= dx_min*0.2)then
+        ! SUB2: no RAMSES gas drag on an SMBH sink of SUB2 (the grid gas pulls it by gravity)
+        if(drag .and. .not. sub2grid .and. rg_scale(isink) <= dx_min*0.2)then
            ! HP: updates on the gas DF
            Deltat=0d0; counter=0
            do while ((Deltat .lt. dtnew(ilevel)) .and. (counter .le. 10))
@@ -5174,7 +5176,7 @@ subroutine AGN_feedback
   use poisson_commons, ONLY: cic_levelmax
   use cooling_module, only: twopi
   use sink_particle_tracer, only : prepare_MC_tracer_to_jet
-  use sub2_commons, only: sub2_fb_on   ! SUB2
+  use sub2_commons, only: sub2_on   ! SUB2
   ! AGNRT
 #ifdef RT
   use rt_parameters,only: rt_AGN, nGroups
@@ -5192,8 +5194,9 @@ subroutine AGN_feedback
   ! local constants
   integer::nAGN,iAGN,ilevel,ivar,info
   logical ,dimension(:),allocatable::ok_blast_agn
-  logical ,dimension(:),allocatable::sub2_skip       ! SUB2: sink with a grid
-  logical,external::sub2_has_grid
+  logical ,dimension(:),allocatable::sub2_skip       ! SUB2: SMBH sink of SUB2
+  integer,external::sub2_sink_role
+  integer::nramses                                    ! SUB2: sinks with RAMSES AGN feedback
   integer ,dimension(:),allocatable::ind_blast,iAGN_myid
   real(dp),dimension(:),allocatable::mAGN,dAGNcell,vol_gas,mass_gas,vol_blast,mass_blast,psy_norm
   real(dp),dimension(:),allocatable::dMBH_AGN,dMEd_AGN,dMsmbh_AGN,EsaveAGN,Msmbh,spinmagAGN,eps_AGN,X_radio
@@ -5396,6 +5399,26 @@ subroutine AGN_feedback
      endif
   endif
 
+  ! SUB2: the AGN feedback of the SMBH sinks of SUB2 (sub2_smbh) is done in the grids
+  ! (sub2_feedback, feedback_sub2). With no sink left to RAMSES only the bookkeeping
+  ! of the rest of this routine is done (the sink list is the same on every rank).
+  if(sub2_on)then
+     nramses=0
+     do isink=1,nsink
+        if(sub2_sink_role(isink)/=1)nramses=nramses+1
+     end do
+     if(nramses==0)then
+        dMsmbh(1:nsink)=0d0
+        Esave(1:nsink)=0d0
+        Efeed(1:nsink)=0d0; Efeed_new=0d0
+        dMBH_coarse=0d0; dMEd_coarse=0d0
+#ifdef RT
+        if(rt_AGN) dMeff_coarse=0.d0
+#endif
+        return
+     end if
+  end if
+
   ! Get only AGN that are in my CPU or close to the border of my cpu (huge speed-up!)
   call getAGNonmyid(itemp,nAGN)
 
@@ -5475,13 +5498,14 @@ subroutine AGN_feedback
      eps_AGN   (iAGN)=eps_sink(isort)
   enddo
 
-  ! SUB2: the feedback of a sink with a grid is done inside the grid
-  ! (sub2_feedback) and added to the RAMSES cells by feedback_sub2; no blast here
+  ! SUB2 (some sinks left to RAMSES): the feedback of an SMBH sink of SUB2 is done
+  ! inside its grid (sub2_feedback) and added to the RAMSES cells by feedback_sub2;
+  ! no blast here
   allocate(sub2_skip(1:nAGN))
   sub2_skip=.false.
-  if(sub2_fb_on)then
+  if(sub2_on)then
      do iAGN=1,nAGN
-        sub2_skip(iAGN)=sub2_has_grid(iAGN_myid(iAGN))
+        sub2_skip(iAGN)=sub2_sink_role(iAGN_myid(iAGN))==1
         if(sub2_skip(iAGN))EsaveAGN(iAGN)=0d0
      end do
   end if

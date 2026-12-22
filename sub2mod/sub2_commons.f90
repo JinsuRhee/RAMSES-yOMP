@@ -428,6 +428,9 @@ module sub2_commons
     integer, dimension(:), allocatable :: sub2_task_id    !! (1:nsinkmax) sink id
     integer, dimension(:), allocatable :: sub2_task_rank  !! (1:nsinkmax) owner rank (1..ncpu)
     integer, dimension(:), allocatable :: sub2_task_load  !! (1:ncpu)     number of sub2_array owned by each rank
+    !! Format number of the restart file sub2_task_<nchar>.out (task controller, pending
+    !! transfers, nbody satellites in one file; sub2_restart_write)
+    integer, parameter :: sub2_restart_fmt = 2
 
     !!----- Key parameter
     integer :: sub2_nhydro 
@@ -507,6 +510,9 @@ module sub2_commons
     !!       radius r_fb (code unit) and the interior cells within sqrt(2) r_fb of the
     !!       grid centre (the jet cylinder |z|, R <= r_fb fits in that sphere)
     logical :: sub2_fb_on = .false.
+    !! Role of a RAMSES sink for SUB2 (sub2_sink_role): none (RAMSES does everything),
+    !! SMBH sink of SUB2 (sub2_smbh), star-formation sink of SUB2 (sub2_star)
+    integer, parameter :: sub2_role_none = 0, sub2_role_smbh = 1, sub2_role_star = 2
     real(sub2_dp) :: sub2_fbr = 0.0D0
     real(sub2_dp) :: sub2_jetr = 0.0D0      !! jet cylinder radius (code unit), <= sub2_fbr
     integer :: sub2_nfb = 0
@@ -561,7 +567,7 @@ module sub2_commons
     !!   Pending transfers (sub2_sync_cells): the part of a transfer D between the cells
     !!   l and l + e_d that the mass limit of the donor held back, applied with the
     !!   transfers of the next fine step (the same list on every rank; restart file
-    !!   sub2_pend_*.out):
+    !!   sub2_task_*.out):
     !!   sub2_npend          : number of pending transfers
     !!   sub2_pendi(1:4,n)   : lattice index of l on the finest level (0 .. 2^lmax-1,
     !!                         periodic) and d

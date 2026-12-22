@@ -33,7 +33,19 @@ references). Updated 2026-12-21.
 ## Coupling (active mode)
 
 - **Accretion**
-  - MC tracers do not follow the gas accreted through SUB2.
+  - MC tracers: not handled by SUB2. They do not follow the gas accreted through SUB2,
+    and an SMBH sink of SUB2 skips RAMSES `AGN_feedback`, so `prepare_MC_tracer_to_jet`
+    is not called for it (no jet tracers).
+  - Star-formation sinks (`sub2_star`): `sub2_sink_role` (sub2_comm.f90) has to tell the
+    kind of a sink once RAMSES has one; then the rules between kinds (mergers, DF, which
+    feedback) and the star-formation physics in the grid.
+  - RT (`rt_AGN`): the AGN luminosity of an SMBH sink of SUB2 is not computed (RAMSES-yOMP
+    stops RT with OpenMP anyway).
+  - `sub2_accretion = 'none'` with `sub2_merge = 'nbody'`: a satellite inside the host box
+    (point mass, softening 1 cell) gathers gas that nothing removes; test RL_accnone
+    (data_merge, R1 setup) stops with a NaN CFL step in the first fine step. Without
+    satellites (RL_accnone_inh) the run is fine. Needs a rule (e.g. nbody needs accretion,
+    or a larger satellite softening without it).
   - `auto` with r_B ≳ L/16: rate limited by the ghost values. Needs a gradient
     reconstruction or an extrapolation at the ghosts.
   - `auto` not yet tested with γ = 5/3, with a moving sink, or with rotating gas.
@@ -60,7 +72,7 @@ references). Updated 2026-12-21.
       do not overlap keeps both grids (and its RAMSES/SUB2 accretion and feedback).
       Between L/2 and L the satellite is outside the host box: no accretion, its AGN
       feedback is missing (in the manual).
-    - Restart: `sub2_sat_<nchar>.out` (rank 1; list, orbit, stored feedback, state,
+    - Restart: in `sub2_task_<nchar>.out` (rank 1; list, orbit, stored feedback, state,
       last-Poisson flags). Test R1 (data_merge/R1a, R1b): read back, no new hand-off,
       the orbit agrees to 5e-4 after 0.5 Myr, but not bitwise. Lead: the host `vsink` in
       the dump (1.19e-5 code) differs from what the continuous run carries (about 1e-7);
@@ -143,6 +155,15 @@ references). Updated 2026-12-21.
   1/r (r in code units, about 100 at 4 dx_min in m7): almost every pair within
   `rmerge dx_min` counts as bound. Off with SUB2 mergers (`sub2_merge_check` uses
   `G m1 m2 / r`); affects `sub2_merge = 'ramses'` and runs without SUB2.
+- **Open (restart with `IOGROUPSIZEREP > 0`):** `dump_all` gives rank 1 the folder
+  `output_N/group_00001/`, so the files only rank 1 writes go there, but the restart
+  looks for them in `output_N/`. RAMSES: `info_N.txt` (`output_amr.f90`), read by
+  `read_params` from `output_N/`, so the restart does not find the requested output.
+  SUB2 copies the pattern: `sub2_task` (`sub2_restart_write`; task controller, pending
+  transfers, satellites), read from `output_N/` by `sub2_restart_read`, so the run restarts without grids. The
+  per-rank files (amr, hydro, part, sink, `sub2_<n>.out<rank>`) are read
+  with `group_<g>/` and are fine. Fix both the same way (rank-1 files always in
+  `output_N/`); report the RAMSES part upstream. Not used by NC (no `IOGROUPSIZEREP`).
 - **Fixed:** `average_density` read `uold(:, ivar_refine = -1)`. To report upstream.
 - **Fixed:** `bin/Makefile` did not include the Makefiles of the patch folders.
 

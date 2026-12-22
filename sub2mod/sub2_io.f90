@@ -3,7 +3,9 @@
 !!   task controller arrays are allocated. COLLECTIVE.
 !!
 !!   Rank 1 reads everything and distributes:
-!!     1. task file (sub2_task_<nchar>.out) -> broadcast of the task controller
+!!     1. task file (sub2_task_<nchar>.out) -> broadcast of the task controller.
+!!        The same file holds the pending transfers and the nbody satellites
+!!        (all replicated state, one file written by rank 1; see sub2_restart_write)
 !!     2. owner of each grid
 !!          same ncpu as the run that wrote it : same owner rank
 !!          different ncpu                     : reassigned with the rule of
@@ -33,13 +35,12 @@ subroutine sub2_restart_read()
     integer :: myid, ncpu, ilun, ierr, irank, j, k, nbuf, nmine, ngot
     integer :: ncpu_old, ntask, ngrid_old, igrid, iowner
     integer :: ncpu_f, myid_f, nn_f, ndim_f, nhydro_f, ntot_f
-    integer :: ilua, ngrid_a, nghost_a, id_a, nmain, nhyd_a, nacc_a
+    integer :: nghost_a, id_a, nmain, nacc_a
     real(sub2_dp) :: boxlen_f, dx_f, dtlast_a
-    character(len=256) :: fileaux
-    logical :: aux
     real(sub2_dp), dimension(:), allocatable :: buf
     integer, external :: sub2_array_buflen
     integer, dimension(1:2) :: ibuf2
+    integer :: ifmt, nsat_f
     real(sub2_dp), dimension(:,:), allocatable :: sbuf
     logical, dimension(:), allocatable :: lbuf
 #ifndef WITHOUTMPI
@@ -54,23 +55,60 @@ subroutine sub2_restart_read()
     filedir = TRIM(sub2_restart_dir)//'output_'//nchar//'/'
 
     !!----- 1. Task controller: rank 1 reads, broadcast
+    !!       The file also holds the pending transfers and the satellites: rank 1
+    !!       reads them here, they are broadcast further down
     ncpu_old = 0
     ntask    = 0
+    ibuf2    = 0                                         !! npend, nvar
+    nsat_f   = 0
     if(myid == 1) then
         filename = TRIM(filedir)//'sub2_task_'//nchar//'.out'
         open(newunit=ilun, file=TRIM(filename), form='unformatted', status='old', action='read', iostat=ierr)
         if(ierr /= 0) then
             ncpu_old = -1                                !! no SUB2 files: start without grids
         else
-            read(ilun) ncpu_old
-            read(ilun) ntask
+            read(ilun) ifmt
+            if(ifmt /= sub2_restart_fmt) then
+                call sub2_log('unknown format of '//TRIM(filename), 'sub2_restart_read')
+                call sub2_cleanstop()
+            end if
+            !! Task controller
+            read(ilun) ncpu_old, ntask
             if(ntask > sub2_ramparam%nsinkmax) then
                 call sub2_log('ntask in the restart file > nsinkmax', 'sub2_restart_read')
                 call sub2_cleanstop()
             end if
             read(ilun) sub2_task_id(1:ntask)
             read(ilun) sub2_task_rank(1:ntask)
-            close(ilun)                                      !! task_load is recomputed below
+            read(ilun)                                       !! task_load: recomputed below
+            !! Pending transfers of sub2_sync_cells
+            read(ilun) ibuf2(1), ibuf2(2)                    !! npend, nvar
+            if(allocated(sub2_pendi)) deallocate(sub2_pendi, sub2_pendu)
+            allocate(sub2_pendi(1:4, max(ibuf2(1),1)), sub2_pendu(1:max(ibuf2(2),1), max(ibuf2(1),1)))
+            if(ibuf2(1) > 0) read(ilun) sub2_pendi(1:4, 1:ibuf2(1)), sub2_pendu(1:ibuf2(2), 1:ibuf2(1))
+            !! nbody satellites (kept only when this run uses nbody)
+            read(ilun) nsat_f
+            if(nsat_f > sub2_ramparam%nsinkmax) then
+                call sub2_log('nsat in the restart file > nsinkmax', 'sub2_restart_read')
+                call sub2_cleanstop()
+            end if
+            if(nsat_f > 0 .and. sub2_mrg_mode /= sub2_mrg_nbody) then
+                write(*,'(a,i5,a)') ' SUBSUB restart:', nsat_f, &
+                    & ' nbody satellite(s) in the file ignored (sub2_merge is not nbody)'
+                nsat_f = 0
+            end if
+            if(nsat_f > 0) then
+                allocate(sbuf(1:97, 1:nsat_f), lbuf(1:2*nsat_f))
+                read(ilun) sub2_satid(1:nsat_f), sub2_sathost(1:nsat_f)
+                read(ilun) sub2_satx(:,1:nsat_f), sub2_satv(:,1:nsat_f), sub2_satfb(:,1:nsat_f)
+                read(ilun) lbuf
+                read(ilun) sub2_satdp(:,1:nsat_f)
+                read(ilun) sbuf
+                sub2_satin(1:nsat_f)  = lbuf(1:nsat_f)
+                sub2_satinp(1:nsat_f) = lbuf(nsat_f+1:2*nsat_f)
+                deallocate(lbuf)
+            end if
+            close(ilun)
         end if
     end if
 
@@ -92,6 +130,7 @@ subroutine sub2_restart_read()
         sub2_info%indend = 0
         sub2_dtlast = 0.0D0
         sub2_npend = 0
+        sub2_nsat = 0
         if(myid == 1) write(*,'(a,a,a)') ' SUBSUB restart: no SUB2 files in ', TRIM(filedir), &
             & ' (output of a run without SUB2): start without grids, the sinks get new grids'
         return
@@ -131,10 +170,8 @@ subroutine sub2_restart_read()
             if(sub2_ramparam%iogroupsizerep > 0) then
                 write(cgroup, '(I5.5)') (irank-1)/sub2_ramparam%iogroupsizerep + 1
                 filename = TRIM(filedir)//'group_'//cgroup//'/sub2_'//nchar//'.out'//crank
-                fileaux  = TRIM(filedir)//'group_'//cgroup//'/sub2_aux_'//nchar//'.out'//crank
             else
                 filename = TRIM(filedir)//'sub2_'//nchar//'.out'//crank
-                fileaux  = TRIM(filedir)//'sub2_aux_'//nchar//'.out'//crank
             end if
             open(newunit=ilun, file=TRIM(filename), form='unformatted', status='old', action='read', iostat=ierr)
             if(ierr /= 0) then
@@ -143,10 +180,21 @@ subroutine sub2_restart_read()
             end if
 
             !! Header: the grid layout must be the one of this run
+            read(ilun) ifmt
+            if(ifmt /= sub2_restart_fmt) then
+                call sub2_log('unknown format of '//TRIM(filename), 'sub2_restart_read')
+                call sub2_cleanstop()
+            end if
             read(ilun) ncpu_f, myid_f
             read(ilun) nn_f, ndim_f, nhydro_f, ntot_f
             read(ilun) boxlen_f, dx_f
-            read(ilun) ngrid_old
+            read(ilun) ngrid_old, nghost_a, nacc_a, dtlast_a
+            if(nghost_a /= sub2_nghost .or. nacc_a /= sub2_naccv) then
+                call sub2_log('ghost / accretion state size differs from the restart file '//TRIM(filename), &
+                    & 'sub2_restart_read')
+                call sub2_cleanstop()
+            end if
+            sub2_dtlast = dtlast_a
             if(nn_f /= sub2_nn .or. ndim_f /= sub2_ndim .or. nhydro_f /= sub2_nhydro .or. &
              & ntot_f /= sub2_info%ntot) then
                 call sub2_log('sub2_nn / sub2_ndim differ from the restart file '//TRIM(filename), 'sub2_restart_read')
@@ -158,49 +206,18 @@ subroutine sub2_restart_read()
                 call sub2_cleanstop()
             end if
 
-            !! Auxiliary file (frame, time extrapolation of E): optional; outputs
-            !! without it restart with the frame and E history unknown
-            open(newunit=ilua, file=TRIM(fileaux), form='unformatted', status='old', action='read', iostat=ierr)
-            aux = (ierr == 0)
-            if(aux) then
-                !! header: ngrid, nghost, dtlast, nhydro of the ghost state, size of
-                !! the accretion state (older files: without nacc and its records, or
-                !! also without nhydro and the ghost state records)
-                read(ilua, iostat=ierr) ngrid_a, nghost_a, dtlast_a, nhyd_a, nacc_a
-                if(ierr /= 0) then
-                    backspace(ilua)
-                    nacc_a = 0
-                    read(ilua, iostat=ierr) ngrid_a, nghost_a, dtlast_a, nhyd_a
-                    if(ierr /= 0) then
-                        backspace(ilua)
-                        read(ilua) ngrid_a, nghost_a, dtlast_a
-                        nhyd_a = 0
-                    end if
-                end if
-                aux = (ngrid_a == ngrid_old .and. nghost_a == sub2_nghost)
-                if(nhyd_a /= 0 .and. nhyd_a /= sub2_nhydro) aux = .false.
-                if(nacc_a > sub2_naccv) aux = .false.       !! older files: fewer values, the rest 0
-                if(aux) sub2_dtlast = dtlast_a
-                if(.not. aux) close(ilua)
-            end if
-
             do igrid=1, ngrid_old
                 call sub2_read_array(ilun, buf, nmain)
-                buf(nmain+1:nbuf) = 0.0D0
-                if(aux) then
-                    read(ilua) id_a
-                    read(ilua) buf(nmain+1:nmain+5)
-                    read(ilua) buf(nmain+6:nmain+5+sub2_nghost)
-                    if(nhyd_a > 0) then
-                        read(ilua) buf(nmain+6+sub2_nghost)
-                        read(ilua) buf(nmain+7+sub2_nghost:nbuf-sub2_naccv)
-                    end if
-                    if(nacc_a > 0) read(ilua) buf(nbuf-sub2_naccv+1:nbuf-sub2_naccv+nacc_a)
-                    if(id_a /= nint(buf(1))) then
-                        call sub2_log('auxiliary restart file does not match the grid file '//TRIM(fileaux), &
-                            & 'sub2_restart_read')
-                        call sub2_cleanstop()
-                    end if
+                !! records of sub2_write_aux
+                read(ilun) id_a
+                read(ilun) buf(nmain+1:nmain+5)
+                read(ilun) buf(nmain+6:nmain+5+sub2_nghost)
+                read(ilun) buf(nmain+6+sub2_nghost)
+                read(ilun) buf(nmain+7+sub2_nghost:nbuf-sub2_naccv)
+                read(ilun) buf(nbuf-sub2_naccv+1:nbuf)
+                if(id_a /= nint(buf(1))) then
+                    call sub2_log('grid and state records do not match in '//TRIM(filename), 'sub2_restart_read')
+                    call sub2_cleanstop()
                 end if
 
                 !! Owner from the task controller
@@ -227,7 +244,6 @@ subroutine sub2_restart_read()
                 ngot = ngot + 1
             end do
             close(ilun)
-            if(aux) close(ilua)
         end do
 
         !! owner 0 (absorbed sink, nbody satellite): no grid in the files
@@ -249,19 +265,7 @@ subroutine sub2_restart_read()
     call MPI_BCAST(sub2_dtlast, 1, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
 #endif
 
-    !!----- Pending transfers of sub2_sync_cells (optional file, rank 1 reads, broadcast)
-    ibuf2 = 0
-    if(myid == 1) then
-        filename = TRIM(filedir)//'sub2_pend_'//nchar//'.out'
-        open(newunit=ilun, file=TRIM(filename), form='unformatted', status='old', action='read', iostat=ierr)
-        if(ierr == 0) then
-            read(ilun) ibuf2(1), ibuf2(2)                  !! npend, nvar
-            if(allocated(sub2_pendi)) deallocate(sub2_pendi, sub2_pendu)
-            allocate(sub2_pendi(1:4, max(ibuf2(1),1)), sub2_pendu(1:max(ibuf2(2),1), max(ibuf2(1),1)))
-            if(ibuf2(1) > 0) read(ilun) sub2_pendi(1:4, 1:ibuf2(1)), sub2_pendu(1:ibuf2(2), 1:ibuf2(1))
-            close(ilun)
-        end if
-    end if
+    !!----- Pending transfers of sub2_sync_cells (read by rank 1 in step 1, broadcast)
 #ifndef WITHOUTMPI
     call MPI_BCAST(ibuf2, 2, MPI_INTEGER, 0, MPI_COMM_WORLD, info)
     if(myid /= 1 .and. ibuf2(1) > 0) then
@@ -275,37 +279,13 @@ subroutine sub2_restart_read()
 #endif
     sub2_npend = ibuf2(1)
 
-    !!----- nbody satellites (optional file sub2_sat_<nchar>.out; rank 1 reads, broadcast)
+    !!----- nbody satellites (read by rank 1 in step 1, broadcast)
     sub2_nsat = 0
     if(sub2_mrg_mode == sub2_mrg_nbody) then
-        ibuf2 = 0
-        if(myid == 1) then
-            filename = TRIM(filedir)//'sub2_sat_'//nchar//'.out'
-            open(newunit=ilun, file=TRIM(filename), form='unformatted', status='old', action='read', iostat=ierr)
-            if(ierr == 0) then
-                read(ilun) ibuf2(1), ibuf2(2)
-                if(ibuf2(1) > sub2_ramparam%nsinkmax .or. (ibuf2(1) > 0 .and. ibuf2(2) /= 98)) then
-                    call sub2_log('bad satellite restart file', 'sub2_restart_read')
-                    call sub2_cleanstop()
-                end if
-                if(ibuf2(1) > 0) then
-                    allocate(sbuf(1:97, 1:ibuf2(1)), lbuf(1:2*ibuf2(1)))
-                    read(ilun) sub2_satid(1:ibuf2(1)), sub2_sathost(1:ibuf2(1))
-                    read(ilun) sub2_satx(:,1:ibuf2(1)), sub2_satv(:,1:ibuf2(1)), sub2_satfb(:,1:ibuf2(1))
-                    read(ilun) lbuf
-                    read(ilun) sub2_satdp(:,1:ibuf2(1))
-                    read(ilun) sbuf
-                    sub2_satin(1:ibuf2(1))  = lbuf(1:ibuf2(1))
-                    sub2_satinp(1:ibuf2(1)) = lbuf(ibuf2(1)+1:2*ibuf2(1))
-                    deallocate(lbuf)
-                end if
-                close(ilun)
-            end if
-        end if
 #ifndef WITHOUTMPI
-        call MPI_BCAST(ibuf2, 2, MPI_INTEGER, 0, MPI_COMM_WORLD, info)
+        call MPI_BCAST(nsat_f, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, info)
 #endif
-        sub2_nsat = ibuf2(1)
+        sub2_nsat = nsat_f
         if(sub2_nsat > 0) then
             if(.not. allocated(sbuf)) allocate(sbuf(1:97, 1:sub2_nsat))
 #ifndef WITHOUTMPI
@@ -371,13 +351,21 @@ end subroutine sub2_restart_read
 !!
 !!   Files
 !!     <filedir>sub2_<nchar>.out<myid>  : every rank, its own sub2_array
-!!                                        (no gather: grids are large)
-!!     <filedir>sub2_task_<nchar>.out   : rank 1 only, task controller
-!!                                        (replicated -> written once)
-!!     <filedir>sub2_aux_<nchar>.out<myid> : every rank: sub2_dtlast, and per grid
-!!                                        the frame velocity, the E and live
-!!                                        ghost state of the previous fine step
-!!                                        and the accretion state (sub2_write_aux)
+!!                                        (no gather: grids are large); per grid
+!!                                        the grid records (sub2_write_array) and
+!!                                        sub2_write_aux: frame velocity, E and
+!!                                        live ghost state of the previous fine
+!!                                        step, accretion/feedback state
+!!     <filedir>sub2_task_<nchar>.out   : rank 1 only, the replicated state
+!!                                        (written once), in this order:
+!!                                        format number sub2_restart_fmt;
+!!                                        task controller (ncpu, ntask, id, rank,
+!!                                        load); pending transfers of
+!!                                        sub2_sync_cells (npend, nvar, pendi,
+!!                                        pendu); nbody satellites (nsat, then
+!!                                        id/host, orbit/stored feedback, in
+!!                                        flags, Poisson offset, 97-number
+!!                                        state; nsat = 0 without nbody)
 !!
 !!   Format: unformatted sequential (same as RAMSES outputs). Grid records
 !!   are written by sub2_write_array (sub2_grid.f90).
@@ -395,7 +383,11 @@ subroutine sub2_restart_write(filedir, nchar)
 
     if(.not. sub2_on) return
 
-    !!----- Task controller (rank 1 only)
+    !!----- nbody satellites: collective sync first, so rank 1 holds the whole list
+    if(sub2_mrg_mode == sub2_mrg_nbody) call sub2_sat_sync()
+
+    !!----- Replicated state, one file (rank 1 only): task controller, pending
+    !!       transfers, nbody satellites
     if(sub2_ramparam%myid == 1) then
         filename = TRIM(filedir)//'sub2_task_'//TRIM(nchar)//'.out'
         open(newunit=ilun, file=TRIM(filename), form='unformatted', &
@@ -404,57 +396,39 @@ subroutine sub2_restart_write(filedir, nchar)
             call sub2_log('Cannot open '//TRIM(filename), 'sub2_restart_write')
             call sub2_cleanstop()
         end if
+        write(ilun) sub2_restart_fmt
 
-        write(ilun) sub2_ramparam%ncpu
-        write(ilun) sub2_ntask
+        !! Task controller
+        write(ilun) sub2_ramparam%ncpu, sub2_ntask
         write(ilun) sub2_task_id(1:sub2_ntask)
         write(ilun) sub2_task_rank(1:sub2_ntask)
         write(ilun) sub2_task_load(1:sub2_ramparam%ncpu)
-        close(ilun)
 
         !! Pending transfers of sub2_sync_cells (the same list on every rank)
-        filename = TRIM(filedir)//'sub2_pend_'//TRIM(nchar)//'.out'
-        open(newunit=ilun, file=TRIM(filename), form='unformatted', &
-             status='replace', action='write', iostat=ierr)
-        if(ierr /= 0) then
-            call sub2_log('Cannot open '//TRIM(filename), 'sub2_restart_write')
-            call sub2_cleanstop()
-        end if
         if(sub2_npend > 0) then
             write(ilun) sub2_npend, size(sub2_pendu, 1)
             write(ilun) sub2_pendi(1:4, 1:sub2_npend), sub2_pendu(:, 1:sub2_npend)
         else
             write(ilun) 0, 0
         end if
-        close(ilun)
-    end if
 
-    !!----- nbody satellites (collective sync, then rank 1 writes the replicated list)
-    if(sub2_mrg_mode == sub2_mrg_nbody) then
-        call sub2_sat_sync()
-        if(sub2_ramparam%myid == 1) then
-            filename = TRIM(filedir)//'sub2_sat_'//TRIM(nchar)//'.out'
-            open(newunit=ilun, file=TRIM(filename), form='unformatted', &
-                 status='replace', action='write', iostat=ierr)
-            if(ierr /= 0) then
-                call sub2_log('Cannot open '//TRIM(filename), 'sub2_restart_write')
-                call sub2_cleanstop()
-            end if
-            write(ilun) sub2_nsat, 98       !! 98: format with satinp, satdp (state of 97 numbers)
-            if(sub2_nsat > 0) then
-                allocate(sbuf(1:97, 1:sub2_nsat))
-                do i=1, sub2_nsat
-                    call sub2_pt_pack(sub2_satst(i), sbuf(:,i))
-                end do
-                write(ilun) sub2_satid(1:sub2_nsat), sub2_sathost(1:sub2_nsat)
-                write(ilun) sub2_satx(:,1:sub2_nsat), sub2_satv(:,1:sub2_nsat), sub2_satfb(:,1:sub2_nsat)
-                write(ilun) sub2_satin(1:sub2_nsat), sub2_satinp(1:sub2_nsat)
-                write(ilun) sub2_satdp(:,1:sub2_nsat)
-                write(ilun) sbuf
-                deallocate(sbuf)
-            end if
-            close(ilun)
+        !! nbody satellites (state of 97 numbers, sub2_pt_pack)
+        if(sub2_mrg_mode == sub2_mrg_nbody .and. sub2_nsat > 0) then
+            write(ilun) sub2_nsat
+            allocate(sbuf(1:97, 1:sub2_nsat))
+            do i=1, sub2_nsat
+                call sub2_pt_pack(sub2_satst(i), sbuf(:,i))
+            end do
+            write(ilun) sub2_satid(1:sub2_nsat), sub2_sathost(1:sub2_nsat)
+            write(ilun) sub2_satx(:,1:sub2_nsat), sub2_satv(:,1:sub2_nsat), sub2_satfb(:,1:sub2_nsat)
+            write(ilun) sub2_satin(1:sub2_nsat), sub2_satinp(1:sub2_nsat)
+            write(ilun) sub2_satdp(:,1:sub2_nsat)
+            write(ilun) sbuf
+            deallocate(sbuf)
+        else
+            write(ilun) 0
         end if
+        close(ilun)
     end if
 
     !!----- sub2_array of this rank
@@ -468,28 +442,16 @@ subroutine sub2_restart_write(filedir, nchar)
     end if
 
     !! Header: checked against the namelist at restart
+    write(ilun) sub2_restart_fmt
     write(ilun) sub2_ramparam%ncpu, sub2_ramparam%myid
     write(ilun) sub2_nn, sub2_ndim, sub2_nhydro, sub2_info%ntot
     write(ilun) sub2_info%boxlen, sub2_info%dx
-    write(ilun) sub2_info%indend
+    write(ilun) sub2_info%indend, sub2_nghost, sub2_naccv, sub2_dtlast
 
-    !! Grids
+    !! Grids: per grid the grid records (sub2_write_array), then the state of the
+    !! previous fine step and the accretion/feedback state (sub2_write_aux)
     do i=1, sub2_info%indend
         call sub2_write_array(ilun, i)
-    end do
-    close(ilun)
-
-    !!----- Auxiliary file: frame velocity and E of the previous fine step (not
-    !!       read by the output readers; optional at restart)
-    filename = TRIM(filedir)//'sub2_aux_'//TRIM(nchar)//'.out'//crank
-    open(newunit=ilun, file=TRIM(filename), form='unformatted', &
-         status='replace', action='write', iostat=ierr)
-    if(ierr /= 0) then
-        call sub2_log('Cannot open '//TRIM(filename), 'sub2_restart_write')
-        call sub2_cleanstop()
-    end if
-    write(ilun) sub2_info%indend, sub2_nghost, sub2_dtlast, sub2_nhydro, sub2_naccv
-    do i=1, sub2_info%indend
         call sub2_write_aux(ilun, i)
     end do
     close(ilun)

@@ -4,7 +4,7 @@ recursive subroutine amr_step(ilevel,icount)
   use pm_commons
   use hydro_commons
   use poisson_commons
-  use sub2_commons, only: sub2_on, sub2_dtcap                  ! SUB2
+  use sub2_commons, only: sub2_on, sub2_dtcap, sub2_smbh                  ! SUB2
   use t9_shu, only: t9_shu_grid                                ! TEST ONLY (test9_ramses)
 #ifdef RT
   use rt_hydro_commons
@@ -333,7 +333,7 @@ recursive subroutine amr_step(ilevel,icount)
         if(sink)then
            if(bondi .or. maximum_accretion) then
                                call timer('sinks - drag','start')
-              if (drag_part) call get_drag_part(ilevel)  ! HP
+              if (drag_part .and. .not. (sub2_on .and. sub2_smbh)) call get_drag_part(ilevel)  ! HP (SUB2: sub2_df instead)
                                call timer('sinks - grow','start')
               call grow_bondi(ilevel)
            else

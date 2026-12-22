@@ -7,7 +7,8 @@ subroutine sub2_coarse()
     integer, dimension(:), allocatable :: hash_head, hash_next
     integer, dimension(:), allocatable :: imatch    !! (1:indend) index in sub2_sinkarray, -1 : remove
     integer, dimension(:), allocatable :: owner     !! (1:nsink)  owner rank of each sink, 0 : new sink
-    logical, dimension(:), allocatable :: issat     !! (1:nsink)  nbody satellite (no grid)
+    logical, dimension(:), allocatable :: issat     !! (1:nsink)  no grid: nbody satellite or role none
+    integer, external :: sub2_sink_role
 
     !!----- Run log: summary of the fine steps since the last coarse step (collective;
     !!   sub2_nfine is the same on every rank)
@@ -102,11 +103,13 @@ subroutine sub2_coarse()
         if(owner(j) > 0) sub2_task_load(owner(j)) = sub2_task_load(owner(j)) + 1
     end do
 
-    !! nbody satellites have no grid (owner stays 0)
+    !! No grid (owner stays 0): nbody satellites, and sinks SUB2 does not take
+    !! (sub2_sink_role = none, e.g. SMBH sinks with sub2_smbh = .false.)
     allocate(issat(1:max(nsink,1)))
     issat = .false.
     do j=1, nsink
-        issat(j) = any(sub2_satid(1:sub2_nsat) == sub2_sinkarray(j)%sink_id)
+        issat(j) = any(sub2_satid(1:sub2_nsat) == sub2_sinkarray(j)%sink_id) .or. &
+            & sub2_sink_role(j) == sub2_role_none
     end do
 
     !! Host cell values of the new sinks (collective, all ranks)

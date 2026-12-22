@@ -1196,3 +1196,23 @@ contains
         buf(idx(is,jb,6)) = buf(idx(is,jb,6)) + mp(ip)*sum(vp(ip,1:3)**2)
     end subroutine add
 end subroutine sub2_df_measure
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Role of RAMSES sink isink for SUB2 (the same on every rank; also called by RAMSES,
+!! pm/sink_particle.f90):
+!!   sub2_role_none : RAMSES does everything (as without SUB2)
+!!   sub2_role_smbh : SMBH sink taken by SUB2 (sub2_smbh): grid; accretion, AGN feedback,
+!!                    dynamical friction and mergers by SUB2; RAMSES moves it
+!!   sub2_role_star : star-formation sink taken by SUB2 (sub2_star)
+!! The kind of a sink is told apart here: every RAMSES-yOMP sink is an SMBH sink
+!! (sink_AGN); a star-formation kind is to be added when RAMSES has one.
+integer function sub2_sink_role(isink)
+    use sub2_commons, only: sub2_on, sub2_smbh, sub2_role_none, sub2_role_smbh
+    implicit none
+    integer, intent(in) :: isink
+    sub2_sink_role = sub2_role_none
+    if(.not. sub2_on .or. isink < 1) return
+    if(sub2_smbh) sub2_sink_role = sub2_role_smbh     !! kind: SMBH (the only one for now)
+end function sub2_sink_role

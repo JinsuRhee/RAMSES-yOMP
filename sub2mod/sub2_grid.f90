@@ -11,7 +11,7 @@
 !!   sub2_array_buflen     : size of one entry as a flat buffer (restart read)
 !!   sub2_read_array       : same record order as sub2_write_array
 !!   sub2_unpack_array     : flat buffer -> sub2_array(sind)
-!!   sub2_write_aux, sub2_acc_pack/unpack : state in the auxiliary restart file
+!!   sub2_write_aux, sub2_acc_pack/unpack : state records of the restart grid file
 !!   sub2_set_ic           : hydro variable layout (initial distribution)
 !!   sub2_ramses_to_hydro  : hydro variable layout (RAMSES cell -> sub2 cell)
 !!   sub2_set_ghost_live   : hydro variable layout (live ghost cells)
@@ -208,7 +208,7 @@ end subroutine sub2_write_array
 !!    vframe(1:3), vframe_ok, eprev_ok, phiprev(1:sub2_nghost),
 !!    gprev_ok, gq(1:sub2_nghost, 1:sub2_nhydro), accretion state(1:sub2_naccv)]
 !!   The last part (state of the frame, of the time extrapolation of E and of
-!!   the live ghosts, and of the accretion) comes from the auxiliary file
+!!   the live ghosts, and of the accretion) comes from the sub2_write_aux records
 !!   (sub2_write_aux); flags and accretion state 0 if it is missing.
 integer function sub2_array_buflen()
     use sub2_commons
@@ -276,14 +276,14 @@ subroutine sub2_unpack_array(sind, buf, nbuf)
     sub2_array(sind)%phi(:) = buf(ip+1:ip+sub2_info%ntot)
     ip = ip + sub2_info%ntot
 
-    !! frame and time extrapolation of E (auxiliary file)
+    !! frame and time extrapolation of E (sub2_write_aux records)
     sub2_array(sind)%vframe    = buf(ip+1:ip+3)
     sub2_array(sind)%vframe_ok = buf(ip+4) > 0.5D0
     sub2_array(sind)%eprev_ok  = buf(ip+5) > 0.5D0 .and. allocated(sub2_array(sind)%phiprev)
     if(allocated(sub2_array(sind)%phiprev)) sub2_array(sind)%phiprev = buf(ip+6:ip+5+sub2_nghost)
     ip = ip + 5 + sub2_nghost
 
-    !! time extrapolation of the live ghosts (auxiliary file)
+    !! time extrapolation of the live ghosts (sub2_write_aux records)
     sub2_array(sind)%gdot_on  = .false.
     sub2_array(sind)%gprev_ok = buf(ip+1) > 0.5D0 .and. allocated(sub2_array(sind)%gq)
     if(allocated(sub2_array(sind)%gq)) then
@@ -292,7 +292,7 @@ subroutine sub2_unpack_array(sind, buf, nbuf)
     end if
     ip = ip + 1 + sub2_nghost*sub2_nhydro
 
-    !! accretion state (auxiliary file)
+    !! accretion state (sub2_write_aux records)
     call sub2_acc_unpack(sind, buf(ip+1:ip+sub2_naccv))
 
 end subroutine sub2_unpack_array
@@ -301,7 +301,7 @@ end subroutine sub2_unpack_array
 !################################################################
 !################################################################
 !! Write the state of sub2_array(sind) that is not in sub2_write_array to the
-!! auxiliary restart file (frame velocity, E and live ghost state of the previous
+!! restart grid file, after the grid records (frame velocity, E and live ghost state of the previous
 !! fine step):
 !!   sink_id | vframe(1:3), vframe_ok, eprev_ok | phiprev(1:sub2_nghost)
 !!           | gprev_ok | gq(1:sub2_nghost, 1:sub2_nhydro) | accretion state(1:sub2_naccv)
@@ -338,7 +338,7 @@ end subroutine sub2_write_aux
 !! Accretion state of sub2_array(sind) <-> flat array (restart, move):
 !!   acc_m, acc_p(1:3), acc_mdot, acc_rho, acc_c2, acc_v2, acc_r2k, acc_dmstep, acc_mdotstep,
 !!   acc_dmbin(1:8), ic_fix, fb_ewait, fb_esave, fb_ejet, fb_mjet, fb_du(1:40), fb_mdef,
-!!   acc_dpbin(1:24)   (sub2_naccv = 89; older files have fewer values, the rest is 0)
+!!   acc_dpbin(1:24)   (sub2_naccv = 89)
 subroutine sub2_acc_pack(sind, a)
     use sub2_commons
     implicit none
