@@ -60,6 +60,7 @@ subroutine sub2_init_inherit()
     sub2_ramparam%rmerge     = rmerge                   !! amr_parameters (sink mergers)
     sub2_ramparam%vrel_merge = vrel_merge
     sub2_ramparam%drag_part  = drag_part                !! amr_parameters (not used with sub2_on)
+    sub2_ramparam%random_jet = random_jet               !! amr_parameters (not with sub2_smbh)
 #ifdef RT
     sub2_ramparam%rt_agn     = rt_AGN                   !! rt_parameters (not with sub2_smbh)
 #endif

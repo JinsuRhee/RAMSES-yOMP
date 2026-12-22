@@ -19,7 +19,8 @@ subroutine create_sink
   !-------------------------------------------------------------------------------
   ! Main bottleneck: virtual_tree_fine
   ! local constants
-  integer::ilevel,ivar
+  integer::ilevel,ivar,isink
+  integer,external::sub2_sink_role   ! SUB2
 
   if(verbose)write(*,*)' Entering create_sink'
   ! Move particles to finer levels
@@ -78,12 +79,20 @@ subroutine create_sink
      end do
   end if
 
-  jsink=0d0
+  ! SUB2: the SMBH sinks of SUB2 keep their jsink (grid gas angular momentum, sub2_set_jsink)
+  if(sub2_on .and. sub2_smbh)then
+     do isink=1,nsink
+        if(sub2_sink_role(isink)/=1)jsink(isink,1:ndim)=0d0
+     end do
+  else
+     jsink=0d0
+  end if
   ! Compute Bondi parameters and gather particle
   do ilevel=nlevelmax,levelmin,-1
-     if(bondi .or. (sub2_on .and. sub2_smbh))call bondi_hoyle(ilevel)   ! SUB2: jsink of its sinks
+     if(bondi)call bondi_hoyle(ilevel)
      call merge_tree_fine(ilevel)
   end do
+  if(sub2_on)call sub2_set_jsink   ! SUB2: jsink of its SMBH sinks
 
 end subroutine create_sink
 !################################################################

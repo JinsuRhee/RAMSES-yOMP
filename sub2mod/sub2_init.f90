@@ -307,6 +307,8 @@ subroutine sub2_init
     sub2_accfb = 0.0D0
     allocate(sub2_accdpb(1:3, 1:8, 1:sub2_ramparam%nsinkmax))
     sub2_accdpb = 0.0D0
+    allocate(sub2_accjg(1:3, 1:sub2_ramparam%nsinkmax))
+    sub2_accjg = 0.0D0
     allocate(sub2_spinid(1:sub2_ramparam%nsinkmax), sub2_spindm(1:sub2_ramparam%nsinkmax))
     sub2_nspin = 0
     sub2_accn = 0
@@ -394,6 +396,7 @@ subroutine sub2_deinit()
     if(allocated(sub2_accxb)) deallocate(sub2_accxb)
     if(allocated(sub2_accfb)) deallocate(sub2_accfb)
     if(allocated(sub2_accdpb)) deallocate(sub2_accdpb)
+    if(allocated(sub2_accjg)) deallocate(sub2_accjg)
     if(allocated(sub2_spinid)) deallocate(sub2_spinid, sub2_spindm)
     sub2_nspin = 0
     if(allocated(sub2_fbkey)) deallocate(sub2_fbkey, sub2_fboff)
@@ -849,6 +852,13 @@ subroutine sub2_init_readparam()
     if(sub2_smbh) then
         !! RAMSES accretion (grow_bondi or grow_jeans, any bondi) skips these sinks;
         !! sub2_grow sets their rates and spin
+        !! jsink: the grid gas angular momentum (sub2_accjg, sub2_set_jsink), so no random_jet
+        if(sub2_ramparam%random_jet) then
+            if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_smbh does not support RAMSES random_jet '// &
+                & '(jsink of the SUB2 sinks is the grid gas angular momentum): set random_jet=.false.', &
+                & 'sub2_init_readparam')
+            call sub2_cleanstop()
+        end if
         !! AGN_feedback skips them too, with its rt_AGN photons; SUB2 has no AGN radiation yet
         if(sub2_ramparam%rt_agn) then
             if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_smbh does not support RAMSES rt_AGN '// &

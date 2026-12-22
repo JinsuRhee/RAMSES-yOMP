@@ -577,7 +577,8 @@ recursive subroutine amr_step(ilevel,icount)
 
   ! Compute Bondi-Hoyle accretion parameters
                                call timer('sinks - accretion','start')
-  if(sink.and.(bondi .or. (sub2_on .and. sub2_smbh)))call bondi_hoyle(ilevel)   ! SUB2: jsink
+  if(sink.and.bondi)call bondi_hoyle(ilevel)
+  if(sink.and.sub2_on)call sub2_set_jsink   ! SUB2: jsink of its SMBH sinks (grid gas)
 
   !---------------------------------------
   ! Update physical and virtual boundaries

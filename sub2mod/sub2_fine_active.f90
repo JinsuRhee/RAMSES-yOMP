@@ -26,7 +26,8 @@ end subroutine sub2_fine_active
 !################################################################
 !! Accretion hand-over list (collective): entry i = sub2_sinkarray(i), replicated on
 !! every rank, with the mass each grid removed and RAMSES has not taken yet
-!! (acc_dmstep) and the mean rate of the last fine step (acc_mdotstep).
+!! (acc_dmstep) and the mean rate of the last fine step (acc_mdotstep), and the
+!! angular momentum of the grid gas within r_fb (sub2_grid_jgas; sub2_accjg).
 !!   Called by sub2_fine_active (every fine step) and sub2_coarse (after the grids
 !!   are created or removed, so that new grids count before their first fine step;
 !!   after a restart the pending mass of the restart file is handed over here).
@@ -37,7 +38,7 @@ subroutine sub2_acc_handover()
 #endif
     implicit none
 
-    integer, parameter :: nv = 75                   !! has, dm, mdot, dmbin(1:8), fb_du(1:5,1:8), dpbin(1:3,1:8)
+    integer, parameter :: nv = 78                   !! has, dm, mdot, dmbin(1:8), fb_du(1:5,1:8), dpbin(1:3,1:8), jg(1:3)
     integer :: i, k, n, b, s
     real(sub2_dp), dimension(1:3) :: vf
     real(sub2_dp), dimension(1:5) :: du
@@ -77,6 +78,8 @@ subroutine sub2_acc_handover()
             !! momentum of the removed mass, grid frame -> lab
             buf(nv*(k-1)+52+3*(b-1):nv*(k-1)+54+3*(b-1)) = sub2_array(i)%acc_dpbin(:,b) + sub2_array(i)%acc_dmbin(b)*vf
         end do
+        !! gas angular momentum within r_fb (sink frame; the satellites get none)
+        call sub2_grid_jgas(i, buf(nv*(k-1)+76:nv*k))
         !! nbody satellites of this grid (state on this rank, sub2_satst; same frame)
         do s=1, sub2_nsat
             if(sub2_sathost(s) /= sub2_array(i)%sink_id) cycle
@@ -112,12 +115,49 @@ subroutine sub2_acc_handover()
         sub2_accmdot(k)  = buf(nv*(k-1)+3)
         sub2_accdmb(:,k) = buf(nv*(k-1)+4:nv*(k-1)+11)
         sub2_accfb(:,:,k) = reshape(buf(nv*(k-1)+12:nv*(k-1)+51), (/5, 8/))
-        sub2_accdpb(:,:,k) = reshape(buf(nv*(k-1)+52:nv*k), (/3, 8/))
+        sub2_accdpb(:,:,k) = reshape(buf(nv*(k-1)+52:nv*(k-1)+75), (/3, 8/))
+        sub2_accjg(:,k)  = buf(nv*(k-1)+76:nv*k)
         call sub2_acc_points(sub2_sinkarray(k)%sink_pos, sub2_accxb(:,:,k))
     end do
     deallocate(buf)
 
 end subroutine sub2_acc_handover
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Angular momentum of the gas of grid sind within r_fb of the grid centre,
+!! jg = sum rho dV r x v (r from the centre, v in the sink frame: the grid velocities),
+!! as RAMSES jsink (jet_AGN) over the cloud. Used for the jet axis and the spin
+!! alignment of the SMBH sinks of SUB2 (sub2_set_jsink of sub2_sink.f90).
+subroutine sub2_grid_jgas(sind, jg)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: sind
+    real(sub2_dp), dimension(1:3), intent(out) :: jg
+    integer :: key
+    real(sub2_dp) :: r2max, vol, h, rho
+    real(sub2_dp), dimension(1:3) :: r, v
+
+    jg = 0.0D0
+    if(sub2_ndim /= 3) return
+    r2max = sub2_fbr**2
+    vol = sub2_info%dx**3
+    h = 0.5D0*sub2_info%boxlen
+    do key=1, sub2_info%ntot
+        if(sub2_ghostidx(key) /= 0 .or. sub2_dist2(key) > r2max) cycle
+        rho = sub2_array(sind)%hydro(key,1)
+        if(rho <= 0.0D0) cycle
+        r(1) = (dble(sub2_key1tox(key)) - 0.5D0)*sub2_info%dx - h
+        r(2) = (dble(sub2_key1toy(key)) - 0.5D0)*sub2_info%dx - h
+        r(3) = (dble(sub2_key1toz(key)) - 0.5D0)*sub2_info%dx - h
+        v = sub2_array(sind)%hydro(key,2:4)                    !! rho v
+        jg(1) = jg(1) + (r(2)*v(3) - r(3)*v(2))*vol
+        jg(2) = jg(2) + (r(3)*v(1) - r(1)*v(3))*vol
+        jg(3) = jg(3) + (r(1)*v(2) - r(2)*v(1))*vol
+    end do
+
+end subroutine sub2_grid_jgas
 !################################################################
 !################################################################
 !################################################################

@@ -185,6 +185,7 @@ module sub2_commons
         real(sub2_dp) :: rmerge = 1.0D0         !! RAMSES rmerge: merger distance in units of dx_min
         logical :: vrel_merge = .true.          !! RAMSES vrel_merge: mergers need a bound pair
         logical :: drag_part = .false.          !! RAMSES drag_part (not used with sub2_on: sub2_df)
+        logical :: random_jet = .false.         !! RAMSES random_jet: random jsink; not with sub2_smbh
         logical :: rt_agn = .false.             !! RAMSES rt_AGN (RT builds): AGN photons from the sinks;
                                                 !! not with sub2_smbh (no SUB2 AGN radiation yet)
         logical :: point_mass_sink = .false.    !! RAMSES point_mass_sink (&SMBH_PARAMS): the central cloud
@@ -498,6 +499,12 @@ module sub2_commons
     real(sub2_dp), dimension(:,:,:), allocatable :: sub2_accxb
     !!   sub2_accdpb(1:3,b,i) : momentum of that mass (acc_dpbin, lab frame), given to the sink
     real(sub2_dp), dimension(:,:,:), allocatable :: sub2_accdpb
+    !!   sub2_accjg(1:3,i) : angular momentum of the grid gas within r_fb of the grid
+    !!                  centre, sum rho dV r x v (sink frame, code units, as RAMSES jsink);
+    !!                  0: none measured (no grid, nbody satellite). It replaces jsink of
+    !!                  the SMBH sinks of SUB2 (sub2_set_jsink): jet axis, spin alignment
+    !!                  (growspin), outputs; RAMSES bondi_hoyle is then not needed for them.
+    real(sub2_dp), dimension(:,:), allocatable :: sub2_accjg
     !!   sub2_accfb(1:5,b,i) : AGN feedback of the fine step per RAMSES cell b (fb_du, lab
     !!                  frame: mass, momentum, energy), added to that cell by RAMSES
     real(sub2_dp), dimension(:,:,:), allocatable :: sub2_accfb
