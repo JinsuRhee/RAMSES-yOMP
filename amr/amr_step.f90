@@ -324,6 +324,7 @@ recursive subroutine amr_step(ilevel,icount)
 
         ! Density threshold and/or Bondi accretion onto sink particle
         if(sink)then
+           if(sub2_on) call sub2_grow(ilevel)   ! SUB2: rates and spin of its SMBH sinks (whatever bondi is)
            if(bondi .or. maximum_accretion) then
                                call timer('sinks - drag','start')
               if (drag_part .and. .not. (sub2_on .and. sub2_smbh)) call get_drag_part(ilevel)  ! HP (SUB2: sub2_df instead)
@@ -576,7 +577,7 @@ recursive subroutine amr_step(ilevel,icount)
 
   ! Compute Bondi-Hoyle accretion parameters
                                call timer('sinks - accretion','start')
-  if(sink.and.bondi)call bondi_hoyle(ilevel)
+  if(sink.and.(bondi .or. (sub2_on .and. sub2_smbh)))call bondi_hoyle(ilevel)   ! SUB2: jsink
 
   !---------------------------------------
   ! Update physical and virtual boundaries

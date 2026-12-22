@@ -3,9 +3,11 @@
 !! Kept apart from sink_particle.f90, which only calls in at a few points:
 !!   sub2_has_grid(isink)  : the sink accretes and feeds back inside a grid
 !!                           (grow_bondi, accrete_bondi, AGN_feedback skip it)
-!!   sub2_grid_mdot(isink) : its accretion rate of the last fine step (grow_bondi)
+!!   sub2_grid_mdot(isink) : its accretion rate of the last fine step (sub2_grow)
 !!   sub2_spin_mass(dm)    : adds the black-hole mass it gained through SUB2 since the
-!!                           last grow_bondi to the mass growspin uses (dMsmbh_all)
+!!                           last call to the mass growspin uses (dMsmbh_all; sub2_grow)
+!!   sub2_grow(ilevel)     : amr_step, before grow_bondi / grow_jeans, which skip the SMBH
+!!                           sinks of SUB2: their rates, Eddington rate and spin
 !!   sub2_merge_root(isink): merge_sink with SUB2 mergers: the sink that absorbed it
 !!   sub2_is_sat(isink)    : nbody satellite (SUB2 moves it; no grid, no accretion yet)
 !!   sub2_nbody_fixsink    : create_sink, after update_sink_position_velocity: the
@@ -159,9 +161,9 @@ end function sub2_grid_mdot
 !################################################################
 !################################################################
 !################################################################
-!! grow_bondi, before growspin: the black-hole mass the sinks with a grid gained since
-!! the last grow_bondi (sub2_sink_update, sub2_spindm by sink id) is added to dmbh
-!! (dMsmbh_all, the mass growspin spins up with; accrete_bondi adds none for them).
+!! sub2_grow, before growspin: the black-hole mass the sinks with a grid gained since
+!! the last call (sub2_sink_update, sub2_spindm by sink id) is added to dmbh
+!! (dMsmbh_all, the mass growspin spins up with).
 !! The same on every rank.
 subroutine sub2_spin_mass(dmbh)
   use pm_commons, only: nsink, nsinkmax, idsink
@@ -180,6 +182,68 @@ subroutine sub2_spin_mass(dmbh)
   end do
   sub2_nspin=0
 end subroutine sub2_spin_mass
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! amr_step, before grow_bondi / grow_jeans (whatever bondi is): the RAMSES sink
+!! quantities of the SMBH sinks of SUB2 (sub2_sink_role), which the RAMSES accretion
+!! routines skip. Once per fine step, at nlevelmax (where SUB2 hands its accretion over):
+!!   dMBHoverdt : SUB2 rate of the last fine step (sub2_grid_mdot; 0 without accretion)
+!!   dMEdoverdt : Eddington rate, with the efficiency of the spin (or 0.1) as grow_bondi
+!!   dMEd_coarse: + dMEdoverdt dt (as accrete_bondi; outputs)
+!!   spin       : growspin with the mass SUB2 gave them since the last call (sub2_spin_mass);
+!!                the other sinks get dm = 0 there (their eps_sink is only recomputed)
+!! The same on every rank (replicated sink arrays).
+subroutine sub2_grow(ilevel)
+  use amr_commons
+  use pm_commons
+  use sub2_commons, only: sub2_on, sub2_smbh
+  implicit none
+  integer,intent(in)::ilevel
+  integer::isink
+  logical::any_sub2
+  real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,scale_m
+  real(dp)::prefact,onethird,ZZ1,ZZ2,r_lso,epsilon_r
+  integer,external::sub2_sink_role
+  real(dp),external::sub2_grid_mdot
+
+  if(.not.sub2_on .or. .not.sub2_smbh)return
+  if(ilevel/=nlevelmax .or. nsink==0)return
+
+  call units(scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
+  scale_m=scale_d*scale_l**3d0
+  prefact=4d0*acos(-1d0)*6.67d-8*scale_m*1.66d-24/(6.652d-25*3d10)/(scale_m/scale_t)
+  onethird=1d0/3d0
+
+  any_sub2=.false.
+  do isink=1,nsink
+     if(sub2_sink_role(isink)/=1)cycle
+     any_sub2=.true.
+     if(spin_bh)then
+        ZZ1=1d0+(1d0-spinmag(isink)**2)**onethird*((1d0+spinmag(isink))**onethird &
+             & +(1d0-spinmag(isink))**onethird)
+        ZZ2=SQRT(3d0*spinmag(isink)**2+ZZ1**2)
+        if(spinmag(isink).ge.0d0)then
+           r_lso=3d0+ZZ2-SQRT((3d0-ZZ1)*(3d0+ZZ1+2d0*ZZ2))
+        else
+           r_lso=3d0+ZZ2+SQRT((3d0-ZZ1)*(3d0+ZZ1+2d0*ZZ2))
+        endif
+        epsilon_r=1d0-sqrt(1d0-2d0/(3d0*r_lso))
+     else
+        epsilon_r=0.1d0
+     endif
+     dMEdoverdt(isink)=prefact*msink(isink)/epsilon_r
+     dMBHoverdt(isink)=sub2_grid_mdot(isink)
+     dMEd_coarse(isink)=dMEd_coarse(isink)+dMEdoverdt(isink)*dtnew(ilevel)
+  end do
+  if(.not.any_sub2)return
+
+  !! Spin: only the mass of the SUB2 sinks (grow_bondi fills dMsmbh_all again for its own)
+  dMsmbh_all(1:nsinkmax)=0d0
+  call sub2_spin_mass(dMsmbh_all)
+  if(spin_bh)call growspin
+end subroutine sub2_grow
 !################################################################
 !################################################################
 !################################################################

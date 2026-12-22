@@ -830,20 +830,6 @@ subroutine sub2_init_readparam()
             end if
             call sub2_cleanstop()
         end if
-        !! The accretion of the sinks with a grid replaces that of RAMSES inside
-        !! grow_bondi (pm/sink_particle.f90): RAMSES must take that path
-        !! (bondi) and must not override the rate (no_accretion, maximum_accretion,
-        !! force_accretion)
-        if(sub2_on) then
-            if(.not. sub2_ramparam%bondi .or. sub2_ramparam%no_accretion .or. &
-                & sub2_ramparam%maximum_accretion .or. sub2_ramparam%force_accretion) then
-                if(sub2_ramparam%myid .eq. 1) then
-                    call sub2_log('sub2_accretion needs RAMSES bondi = .true. and no_accretion, '// &
-                        & 'maximum_accretion, force_accretion = .false.', 'sub2_init_readparam')
-                end if
-                call sub2_cleanstop()
-            end if
-        end if
     end if
 
     !! Sinks SUB2 takes (sub2_smbh, sub2_star)
@@ -852,12 +838,8 @@ subroutine sub2_init_readparam()
         call sub2_cleanstop()
     end if
     if(sub2_smbh) then
-        !! RAMSES must take the accretion path that leaves the SUB2 sinks to SUB2
-        !! (grow_bondi; grow_jeans would accrete onto them)
-        if(.not. sub2_ramparam%bondi) then
-            if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_smbh needs RAMSES bondi = .true.', 'sub2_init_readparam')
-            call sub2_cleanstop()
-        end if
+        !! RAMSES accretion (grow_bondi or grow_jeans, any bondi) skips these sinks;
+        !! sub2_grow sets their rates and spin
     else
         !! SMBH sinks left to RAMSES: no grid, RAMSES mergers and drag
         sub2_mrg_mode = sub2_mrg_ramses

@@ -8,7 +8,7 @@ subroutine create_sink
   use hydro_commons
   use cooling_module, ONLY: rhoc, mH
   use mpi_mod
-  use sub2_commons, only: sub2_on    ! SUB2
+  use sub2_commons, only: sub2_on, sub2_smbh    ! SUB2
   implicit none
   !-------------------------------------------------------------------------------
   ! Description: This subroutine create sink particle in cells where some density
@@ -81,7 +81,7 @@ subroutine create_sink
   jsink=0d0
   ! Compute Bondi parameters and gather particle
   do ilevel=nlevelmax,levelmin,-1
-     if(bondi)call bondi_hoyle(ilevel)
+     if(bondi .or. (sub2_on .and. sub2_smbh))call bondi_hoyle(ilevel)   ! SUB2: jsink of its sinks
      call merge_tree_fine(ilevel)
   end do
 
@@ -2740,8 +2740,8 @@ subroutine grow_bondi(ilevel)
   real(dp),dimension(1:3)::velocity
   real(dp)::fourpi,prefact
   real(dp)::r_bondi,r_acc
-  integer,external::sub2_sink_role      ! SUB2, sub2mod/sub2_comm.f90
-  real(dp),external::sub2_grid_mdot     ! SUB2
+  integer,external::sub2_sink_role      ! SUB2, sub2mod/sub2_comm.f90: the SMBH sinks of
+                                        ! SUB2 are left to sub2_grow (sub2_sink.f90)
 
   ! OMP
   integer,dimension(1:IRandNumSize),save :: ompseed
@@ -2808,6 +2808,7 @@ subroutine grow_bondi(ilevel)
   ! Compute Bondi-Hoyle accretion rate
 !$omp parallel do private(density,c2mean,velocity,volume,v2mean,alpha,ZZ1,ZZ2,r_lso,epsilon_r,r_bondi,r_acc)
   do isink=1,nsink
+     if(sub2_sink_role(isink)==1)cycle   ! SUB2: rates set by sub2_grow
      density=0d0
      c2mean=0d0
      velocity=0d0
@@ -2871,9 +2872,6 @@ subroutine grow_bondi(ilevel)
      endif
      ! Force accretion at Eddington (MT)
      if(dMBHoverdt(isink)/dMEdoverdt(isink) .lt. X_floor)dMBHoverdt(isink)=f_bondi*dMBHoverdt(isink)
-     ! SUB2: an SMBH sink of SUB2 (sub2_smbh) accretes in SUB2 (sub2_sink_update);
-     ! its rate is that of its last fine step (0 with sub2_accretion = 'none')
-     if(sub2_sink_role(isink)==1)dMBHoverdt(isink)=sub2_grid_mdot(isink)
      c_avgptr(isink)=dsqrt(c2mean)
      d_avgptr(isink)=density
 
@@ -2913,6 +2911,10 @@ subroutine grow_bondi(ilevel)
               next_part=nextp(ipart)
               !if(idp(ipart).lt.0 .and. tp(ipart).eq.0.d0)then
               if (is_cloud(typep(ipart))) then
+                 if(sub2_sink_role(-idp(ipart))==1)then   ! SUB2: no RAMSES accretion
+                    ipart=next_part
+                    cycle
+                 end if
                  npart2=npart2+1
               endif
               ipart=next_part  ! Go to next particle
@@ -2929,7 +2931,7 @@ subroutine grow_bondi(ilevel)
               next_part=nextp(ipart)
               ! Select only sink particles
               !if(idp(ipart).lt.0 .and. tp(ipart).eq.0.d0)then
-              if (is_cloud(typep(ipart))) then
+              if (is_cloud(typep(ipart)) .and. sub2_sink_role(-idp(ipart))/=1) then   ! SUB2: skip
                  ! Force only one isink to pass accrete_bondi (Huge performance gain!)
                  if(ip==nvector.or.isink/=-idp(ipart))then ! cache is full or current particle is from new sink
                     if(isink/=0) then ! not first time
@@ -3045,7 +3047,6 @@ subroutine grow_bondi(ilevel)
 !$omp end parallel
 
   ! YDspin
-  call sub2_spin_mass(dMsmbh_all)   ! SUB2: mass gained through the grids
   if(spin_bh)call growspin
   ! YDspin
 
@@ -3620,6 +3621,7 @@ subroutine grow_jeans(ilevel)
   !------------------------------------------------------------------------
   integer::igrid,jgrid,ipart,jpart,next_part,info
   integer::i,ig,ip,npart1,npart2,icpu,nx_loc,isink
+  integer,external::sub2_sink_role   ! SUB2: the SMBH sinks of SUB2 do not accrete here
   integer,dimension(1:nvector),save::ind_grid,ind_part,ind_grid_part
   integer::nlevelmax_loc
   real(dp)::dx_min,vol_min,dx_temp
@@ -3676,6 +3678,10 @@ subroutine grow_jeans(ilevel)
               next_part=nextp(ipart)
               !if(idp(ipart).lt.0 .and. tp(ipart).eq.0.d0)then
               if (is_cloud(typep(ipart))) then
+                 if(sub2_sink_role(-idp(ipart))==1)then   ! SUB2: no RAMSES accretion
+                    ipart=next_part
+                    cycle
+                 end if
                  npart2=npart2+1
               endif
               ipart=next_part  ! Go to next particle
@@ -3693,7 +3699,7 @@ subroutine grow_jeans(ilevel)
               next_part=nextp(ipart)
               ! Select only sink particles
               !if(idp(ipart).lt.0 .and. tp(ipart).eq.0.d0)then
-              if (is_cloud(typep(ipart))) then
+              if (is_cloud(typep(ipart)) .and. sub2_sink_role(-idp(ipart))/=1) then   ! SUB2: skip
                  if(ig==0)then
                     ig=1
                     ind_grid(ig)=igrid
