@@ -285,7 +285,15 @@ module sub2_parameters
     !! the grid boundary (bflux); the difference is added to the covered cells and
     !! taken from the RAMSES cells around them, so mass, momentum and energy are
     !! conserved and the grid mass in RAMSES follows SUB2. .false.: passive mode.
-    logical ::sub2_active = .false.
+    !! [default .true.; passive with a boundary that is not live or sub2_ndim /= 3]
+    !! Passive mode is for dedicated tests only: the standalone tests (periodic or
+    !! isolated boundary, d < 3; sub2test) and comparison runs that switch the exchange
+    !! off. In passive mode RAMSES and SUB2 evolve the gas of the box separately: RAMSES
+    !! keeps its own fluxes and gravity in the covered cells, the grid mass drifts from
+    !! the mass of those cells, the grid reaches RAMSES only through accretion
+    !! (accrete_sub2) and feedback (feedback_sub2), which both modes apply, and star and
+    !! sink formation are not blocked in the box (sub2_covered). Not for science runs.
+    logical ::sub2_active = .true.
 
     !! Active mode, restriction (sub2_sink.f90 sub2_restrict, every fine step after the
     !! second gravity half kick): the covered part f_b of every RAMSES cell b takes the

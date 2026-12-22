@@ -683,13 +683,22 @@ subroutine sub2_init_readparam()
         call sub2_cleanstop()
     end if
 
-    !! Active mode: needs the boundary fluxes of a live grid (bflux) and d = 3
+    !! Active mode: needs the boundary fluxes of a live grid (bflux) and d = 3;
+    !! otherwise passive. Passive is for dedicated tests only. The standalone builds
+    !! (sub2test, -DSUB2_STANDALONE) have no RAMSES cells to exchange with: passive.
+#ifdef SUB2_STANDALONE
+    sub2_active = .false.
+#endif
     if(sub2_active .and. (.not. sub2_bc_islive .or. sub2_ndim /= 3)) then
-        if(sub2_ramparam%myid .eq. 1) then
-            call sub2_log('sub2_active needs a live boundary (livebc, splitbc, sinkbc, massbc) and sub2_ndim = 3', &
-                & 'sub2_init_readparam')
-        end if
-        call sub2_cleanstop()
+        sub2_active = .false.
+        if(sub2_ramparam%myid .eq. 1) write(*,'(A)') &
+            & ' SUB2: passive mode (boundary not live or sub2_ndim /= 3): dedicated tests only'
+#ifndef SUB2_STANDALONE
+    else if(.not. sub2_active) then
+        if(sub2_ramparam%myid .eq. 1) write(*,'(A)') &
+            & ' SUB2 WARNING: sub2_active = .false. (passive mode) is for dedicated tests only, '// &
+            & 'not for science runs'
+#endif
     end if
 
     select case(trim(adjustl(sub2_accretion)))
@@ -840,6 +849,12 @@ subroutine sub2_init_readparam()
     if(sub2_smbh) then
         !! RAMSES accretion (grow_bondi or grow_jeans, any bondi) skips these sinks;
         !! sub2_grow sets their rates and spin
+        !! AGN_feedback skips them too, with its rt_AGN photons; SUB2 has no AGN radiation yet
+        if(sub2_ramparam%rt_agn) then
+            if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_smbh does not support RAMSES rt_AGN '// &
+                & '(no AGN radiation from the SUB2 sinks): set rt_AGN=.false.', 'sub2_init_readparam')
+            call sub2_cleanstop()
+        end if
     else
         !! SMBH sinks left to RAMSES: no grid, RAMSES mergers and drag
         sub2_mrg_mode = sub2_mrg_ramses

@@ -185,6 +185,8 @@ module sub2_commons
         real(sub2_dp) :: rmerge = 1.0D0         !! RAMSES rmerge: merger distance in units of dx_min
         logical :: vrel_merge = .true.          !! RAMSES vrel_merge: mergers need a bound pair
         logical :: drag_part = .false.          !! RAMSES drag_part (not used with sub2_on: sub2_df)
+        logical :: rt_agn = .false.             !! RAMSES rt_AGN (RT builds): AGN photons from the sinks;
+                                                !! not with sub2_smbh (no SUB2 AGN radiation yet)
         logical :: point_mass_sink = .false.    !! RAMSES point_mass_sink (&SMBH_PARAMS): the central cloud
                                                 !! particle deposits the whole sink mass (CIC at the sink),
                                                 !! the others none (pm/rho_fine.f90)
@@ -520,6 +522,8 @@ module sub2_commons
     real(sub2_dp), dimension(:,:), allocatable :: sub2_fboff
 
     !!----- Transport exchange (sub2_active; sub2_sync_collect, every fine step).
+    !!       Active is the mode of RAMSES runs; passive (sub2_active = .false.) is for
+    !!       dedicated tests only (standalone tests, comparison runs): see sub2_parameters.
     !!       Entry i = sub2_sinkarray(i), the same on every rank. The RAMSES finest
     !!       cells are labelled by their lattice index relative to sub2_syno(:,i), the
     !!       cell of the lower corner of the grid box: r = -1..2 per dimension. A pair p

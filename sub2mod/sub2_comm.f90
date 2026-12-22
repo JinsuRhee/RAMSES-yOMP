@@ -8,6 +8,9 @@ subroutine sub2_init_inherit()
     use pm_commons
     use hydro_commons, only: gamma, smallr, smallc
     use poisson_commons, only: gravity_type, gravity_params
+#ifdef RT
+    use rt_parameters, only: rt_AGN
+#endif
     use sub2_commons
     implicit none
 
@@ -57,6 +60,9 @@ subroutine sub2_init_inherit()
     sub2_ramparam%rmerge     = rmerge                   !! amr_parameters (sink mergers)
     sub2_ramparam%vrel_merge = vrel_merge
     sub2_ramparam%drag_part  = drag_part                !! amr_parameters (not used with sub2_on)
+#ifdef RT
+    sub2_ramparam%rt_agn     = rt_AGN                   !! rt_parameters (not with sub2_smbh)
+#endif
 
     !! From hydro_commons (hydro_parameters): EOS, floors
     sub2_ramparam%gamma = gamma
