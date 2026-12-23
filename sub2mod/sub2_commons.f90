@@ -112,6 +112,10 @@ module sub2_commons
         real(sub2_dp), dimension(1:3,1:8) :: acc_dpbin = 0.0D0
         real(sub2_dp) :: acc_mdotmax = -1.0D0
         real(sub2_dp), dimension(1:3) :: acc_p = 0.0D0
+        !!   acc_jg: angular momentum the accreted gas took from the grid since the start of
+        !!           the coarse step, sum dm r x (v - v_sink) (r, v about the accreting sink);
+        !!           the jsink of the sink (sub2_accjg, sub2_set_jsink). Reset in sub2_coarse.
+        real(sub2_dp), dimension(1:3) :: acc_jg = 0.0D0
 
         !! AGN feedback (sub2_feedback; kept in the restart with the accretion state):
         !!   fb_ewait : thermal energy not released yet (blast below TAGN)
@@ -273,6 +277,10 @@ module sub2_commons
         real(sub2_dp), dimension(1:3,1:8) :: acc_dpbin = 0.0D0
         real(sub2_dp) :: acc_mdotmax = -1.0D0
         real(sub2_dp), dimension(1:3) :: acc_p = 0.0D0
+        !!   acc_jg: angular momentum the accreted gas took from the grid since the start of
+        !!           the coarse step, sum dm r x (v - v_sink) (r, v about the accreting sink);
+        !!           the jsink of the sink (sub2_accjg, sub2_set_jsink). Reset in sub2_coarse.
+        real(sub2_dp), dimension(1:3) :: acc_jg = 0.0D0
         real(sub2_dp) :: fb_ewait = 0.0D0, fb_esave = 0.0D0, fb_ejet = 0.0D0, fb_mjet = 0.0D0
         real(sub2_dp), dimension(1:5,1:8) :: fb_du = 0.0D0
         real(sub2_dp) :: fb_mprev = 0.0D0, fb_x = 0.0D0, fb_e = 0.0D0
@@ -499,11 +507,11 @@ module sub2_commons
     real(sub2_dp), dimension(:,:,:), allocatable :: sub2_accxb
     !!   sub2_accdpb(1:3,b,i) : momentum of that mass (acc_dpbin, lab frame), given to the sink
     real(sub2_dp), dimension(:,:,:), allocatable :: sub2_accdpb
-    !!   sub2_accjg(1:3,i) : angular momentum of the grid gas within r_fb of the grid
-    !!                  centre, sum rho dV r x v (sink frame, code units, as RAMSES jsink);
-    !!                  0: none measured (no grid, nbody satellite). It replaces jsink of
-    !!                  the SMBH sinks of SUB2 (sub2_set_jsink): jet axis, spin alignment
-    !!                  (growspin), outputs; RAMSES bondi_hoyle is then not needed for them.
+    !!   sub2_accjg(1:3,i) : angular momentum of the gas the sink accreted since the start
+    !!                  of the coarse step (acc_jg; code units, as RAMSES jsink, which is that
+    !!                  of the gas of the accretion cloud); 0: no accretion yet. It replaces
+    !!                  jsink of the SMBH sinks of SUB2 (sub2_set_jsink): jet axis, spin
+    !!                  alignment (growspin), outputs; RAMSES bondi_hoyle is not needed for them.
     real(sub2_dp), dimension(:,:), allocatable :: sub2_accjg
     !!   sub2_accfb(1:5,b,i) : AGN feedback of the fine step per RAMSES cell b (fb_du, lab
     !!                  frame: mass, momentum, energy), added to that cell by RAMSES

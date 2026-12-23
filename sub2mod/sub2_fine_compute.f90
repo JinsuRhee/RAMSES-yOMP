@@ -770,13 +770,20 @@ subroutine sub2_acc_apply(sind, frac, dmtot)
 
     integer :: n, key, b
     real(sub2_dp) :: smallr, vol, rho, fac, dm
-    real(sub2_dp), dimension(1:3) :: face
+    real(sub2_dp), dimension(1:3) :: face, vs, dpm, r
 
     associate(g => sub2_array(sind), h => sub2_array(sind)%hydro)
     smallr = sub2_ramparam%smallr
     vol    = sub2_info%dx**3
     dmtot  = 0.0D0
     call sub2_acc_face(sub2_sinkarray(g%sink_ind)%sink_pos, face)
+    !! velocity of the accreting sink in the grid frame (satellite: sub2_pt_vel); the cell
+    !! offsets sub2_accoff are from that sink (host: the grid centre)
+    if(sub2_pt_on) then
+        vs = sub2_pt_vel
+    else
+        vs = sub2_sinkarray(g%sink_ind)%sink_vel - g%vframe
+    end if
     do n=1, sub2_nacc
         fac = frac(n)
         if(fac <= 0.0D0) cycle
@@ -793,6 +800,12 @@ subroutine sub2_acc_apply(sind, frac, dmtot)
         if(sub2_accoff(3,n) >= face(3)) b = b + 4
         g%acc_dmbin(b) = g%acc_dmbin(b) + dm
         g%acc_dpbin(:,b) = g%acc_dpbin(:,b) + fac*h(key,2:4)*vol
+        !! angular momentum of the accreted gas about the sink (jsink)
+        dpm = fac*h(key,2:4)*vol - dm*vs
+        r   = sub2_accoff(:,n)
+        g%acc_jg(1) = g%acc_jg(1) + r(2)*dpm(3) - r(3)*dpm(2)
+        g%acc_jg(2) = g%acc_jg(2) + r(3)*dpm(1) - r(1)*dpm(3)
+        g%acc_jg(3) = g%acc_jg(3) + r(1)*dpm(2) - r(2)*dpm(1)
         h(key,1:5) = (1.0D0 - fac)*h(key,1:5)
     end do
     end associate
@@ -2031,6 +2044,7 @@ subroutine sub2_pt_swap(g, p)
     t%acc_m = g%acc_m;  t%acc_mdot = g%acc_mdot;  t%acc_rho = g%acc_rho;  t%acc_c2 = g%acc_c2
     t%acc_v2 = g%acc_v2;  t%acc_r2k = g%acc_r2k;  t%acc_dmstep = g%acc_dmstep;  t%acc_mdotstep = g%acc_mdotstep
     t%acc_dmbin = g%acc_dmbin;  t%acc_dpbin = g%acc_dpbin;  t%acc_mdotmax = g%acc_mdotmax;  t%acc_p = g%acc_p
+    t%acc_jg = g%acc_jg
     t%fb_ewait = g%fb_ewait;  t%fb_esave = g%fb_esave;  t%fb_ejet = g%fb_ejet;  t%fb_mjet = g%fb_mjet
     t%fb_du = g%fb_du;  t%fb_mprev = g%fb_mprev;  t%fb_x = g%fb_x;  t%fb_e = g%fb_e
     t%fb_mdp = g%fb_mdp;  t%fb_mbud = g%fb_mbud;  t%fb_mdef = g%fb_mdef
@@ -2040,6 +2054,7 @@ subroutine sub2_pt_swap(g, p)
     g%acc_m = p%acc_m;  g%acc_mdot = p%acc_mdot;  g%acc_rho = p%acc_rho;  g%acc_c2 = p%acc_c2
     g%acc_v2 = p%acc_v2;  g%acc_r2k = p%acc_r2k;  g%acc_dmstep = p%acc_dmstep;  g%acc_mdotstep = p%acc_mdotstep
     g%acc_dmbin = p%acc_dmbin;  g%acc_dpbin = p%acc_dpbin;  g%acc_mdotmax = p%acc_mdotmax;  g%acc_p = p%acc_p
+    g%acc_jg = p%acc_jg
     g%fb_ewait = p%fb_ewait;  g%fb_esave = p%fb_esave;  g%fb_ejet = p%fb_ejet;  g%fb_mjet = p%fb_mjet
     g%fb_du = p%fb_du;  g%fb_mprev = p%fb_mprev;  g%fb_x = p%fb_x;  g%fb_e = p%fb_e
     g%fb_mdp = p%fb_mdp;  g%fb_mbud = p%fb_mbud;  g%fb_mdef = p%fb_mdef

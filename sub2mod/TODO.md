@@ -33,6 +33,13 @@ references). Updated 2026-12-21.
 ## Coupling (active mode)
 
 - **Accretion**
+  - jsink of the SUB2 sinks (angular momentum of the accreted gas, `acc_jg`): (1) a new
+    grid starts from the mean of one RAMSES cell, so it has no rotation below the cell
+    size; the first coarse steps accrete non-rotating gas and jsink points elsewhere
+    (rotating test J2: 40-140 deg from the axis for t <= 0.06, 4-10 deg later).
+    Initialise the grid with the RAMSES slopes. (2) With almost no accretion in the
+    window (feedback-evacuated grid, test J3) jsink is the random direction of a tiny
+    mass; a threshold (keep jsink below some accreted mass) could avoid it.
   - MC tracers: not handled by SUB2. They do not follow the gas accreted through SUB2,
     and an SMBH sink of SUB2 skips RAMSES `AGN_feedback`, so `prepare_MC_tracer_to_jet`
     is not called for it (no jet tracers).

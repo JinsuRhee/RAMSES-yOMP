@@ -161,13 +161,14 @@ end function sub2_grid_mdot
 !################################################################
 !################################################################
 !################################################################
-!! jsink of the SMBH sinks of SUB2 (sub2_sink_role = 1): the angular momentum of their
-!! grid gas within r_fb (sub2_accjg of the last hand-over), which replaces the RAMSES
-!! cloud average of bondi_hoyle (jet axis, spin alignment in growspin, outputs).
-!! Called after create_sink and bondi_hoyle (overwrites what they left) and by sub2_grow
-!! before growspin. An nbody satellite (no grid of its own) takes the jsink of its host:
-!! it moves and accretes in the gas of the host grid. A sink with no measurement yet
-!! keeps its jsink; if that is 0, the direction of its spin (growspin normalises jsink).
+!! jsink of the SMBH sinks of SUB2 (sub2_sink_role = 1): the angular momentum of the gas
+!! they accreted since the start of the coarse step (sub2_accjg of the last hand-over),
+!! as RAMSES jsink is that of the gas of their accretion cloud (bondi_hoyle, jet_AGN):
+!! jet axis, spin alignment in growspin, outputs. Called after create_sink (the window
+!! of the last coarse step) and bondi_hoyle (overwrites what they left) and by sub2_grow
+!! before growspin. A sink that accreted nothing in the window keeps its jsink; an nbody
+!! satellite without accretion of its own takes that of its host; if still 0, the
+!! direction of its spin (growspin normalises jsink).
 !! The same on every rank (sub2_accjg and the satellite list are replicated).
 subroutine sub2_set_jsink
   use pm_commons, only: nsink, idsink, jsink, bhspin
@@ -176,7 +177,7 @@ subroutine sub2_set_jsink
   integer::isink,k,s,ih
   integer,external::sub2_sink_role,sub2_acc_entry
   if(.not.sub2_on .or. .not.sub2_smbh)return
-  !! sinks with a grid
+  !! sinks that accreted in the window (with a grid or nbody satellites)
   do isink=1,nsink
      if(sub2_sink_role(isink)/=1)cycle
      k=sub2_acc_entry(isink)
@@ -184,14 +185,19 @@ subroutine sub2_set_jsink
         if(sum(sub2_accjg(1:3,k)**2)>0d0)jsink(isink,1:3)=sub2_accjg(1:3,k)
      end if
   end do
-  !! nbody satellites: the jsink of their host
+  !! nbody satellites without accretion of their own in the window: the jsink of their host
   do s=1,sub2_nsat
      isink=0; ih=0
      do k=1,nsink
         if(idsink(k)==sub2_satid(s))isink=k
         if(idsink(k)==sub2_sathost(s))ih=k
      end do
-     if(isink>0 .and. ih>0)jsink(isink,1:3)=jsink(ih,1:3)
+     if(isink==0 .or. ih==0)cycle
+     k=sub2_acc_entry(isink)
+     if(k>0)then
+        if(sum(sub2_accjg(1:3,k)**2)>0d0)cycle
+     end if
+     jsink(isink,1:3)=jsink(ih,1:3)
   end do
   !! still none: the spin direction
   do isink=1,nsink

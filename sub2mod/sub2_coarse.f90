@@ -21,6 +21,15 @@ subroutine sub2_coarse()
         write(*,'(a,i6,a,i6)') ' SUBSUB sub2_coarse: myid =', sub2_ramparam%myid, '   grids =', sub2_info%indend
     end if
 
+    !!----- New jsink window: the angular momentum of the accreted gas of the last coarse
+    !!   step was put into jsink by create_sink (sub2_set_jsink, before this call)
+    do i=1, sub2_info%indend
+        sub2_array(i)%acc_jg = 0.0D0
+    end do
+    do i=1, sub2_nsat
+        sub2_satst(i)%acc_jg = 0.0D0
+    end do
+
     !!----- Synchronize sink array
     call sub2_updatesink()
 
