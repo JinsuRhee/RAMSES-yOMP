@@ -37,7 +37,9 @@ subroutine t9_diag(ilevel)
   real(dp), dimension(1:3) :: red, red_all
   integer :: info
   real(dp), dimension(1:3,1:sub2_nbin) :: pts
-  real(dp), dimension(1:sub2_nbin) :: fb
+  real(dp), dimension(1:sub2_nbin) :: fb, mb
+  real(dp) :: mrf, msf, mrp, msp, dv3
+  integer :: nfull, ilb
   integer, external :: sub2_keybin
   integer :: ib
   logical, save :: ex2 = .false.
@@ -193,25 +195,40 @@ subroutine t9_diag(ilevel)
      do ig=1, sub2_info%indend
         j = sub2_array(ig)%sink_ind
         call sub2_acc_points(sub2_sinkarray(j)%sink_pos, pts)
+        !! covered fraction and grid mass per RAMSES cell as the restriction has them
+        !! (sub2_sync_collect, split by overlap)
         fb = 0.0d0
-        do k=1, sub2_nn
-           do n=1, sub2_nn
-              do i=1, sub2_nn
-                 ib = sub2_keybin(ig, sub2_keynto1(i,n,k))
-                 fb(ib) = fb(ib) + 1.0d0
-              end do
-           end do
+        mb = 0.0d0
+        do k=1, sub2_synn
+           if(sub2_synhas(k) .and. sub2_synid(k) == sub2_array(ig)%sink_id) exit
         end do
-        fb = fb*sub2_info%boxlen**3/(dble(sub2_nn)**3*vol)    !! covered volume / RAMSES cell volume
+        if(k <= sub2_synn .and. sub2_restrict) then
+           fb = sub2_synst(6,:,k)
+           mb = sub2_synst(1,:,k)
+        end if
+        vol = sub2_info%lcell**3                               !! RAMSES cell of the SUB2 level
         mcov = 0.0d0
+        mrf = 0.0d0; msf = 0.0d0; mrp = 0.0d0; msp = 0.0d0; nfull = 0
         do ib=1, sub2_nbin
            if(fb(ib) <= 0.0d0) cycle
            xp(1,1:3) = pts(1:3,ib)
            call get_cell_index(ci, cl, xp, nlevelmax, 1)
            mcov = mcov + fb(ib)*uold(ci(1),1)*vol
+           if(fb(ib) >= 1.0d0 - 1.0d-9) then
+              nfull = nfull + 1
+              mrf = mrf + uold(ci(1),1)*vol
+              msf = msf + mb(ib)
+           else
+              mrp = mrp + fb(ib)*uold(ci(1),1)*vol
+              msp = msp + mb(ib)
+           end if
         end do
         write(ilun,'(es22.14,i6,7es24.16)') t - dtnew(ilevel), sub2_array(ig)%sink_id, mcov, &
              & sub2_array(ig)%mass_tot, mgas, sub2_rsdu
+        !! per kind of bin: cells the box covers whole (all faces SUB2: must agree) and in part
+        open(newunit=ilb, file='t9_bins.txt', status='unknown', position='append', action='write')
+        write(ilb,'(es22.14,i6,i4,4es24.16)') t - dtnew(ilevel), sub2_array(ig)%sink_id, nfull, mrf, msf, mrp, msp
+        close(ilb)
      end do
      close(ilun)
   end if

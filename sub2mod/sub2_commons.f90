@@ -688,6 +688,27 @@ contains
     !! Lattice of the box of a sink at xs (code units, positions from 0, icoarse_min = 0):
     !! o(d) the RAMSES cell (side L, SUB2 level) holding the box corner xs - B/2;
     !! pface(m,d) the offset from xs of the face between the lattice cells m-1 and m,
+
+    !! split of the interior grid cell centred at x (offset from the box centre, width
+    !! sub2_info%dx) between the box lattice cells along one axis (faces pf): lower cell
+    !! r0 (0..nl-1) holds the fraction w0, cell r0+1 the rest (a grid cell is narrower
+    !! than a RAMSES cell: at most one face crosses it)
+    pure subroutine sub2_lsplit(x, pf, r0, w0)
+        real(sub2_dp), intent(in) :: x
+        real(sub2_dp), dimension(1:sub2_npl), intent(in) :: pf
+        integer, intent(out) :: r0
+        real(sub2_dp), intent(out) :: w0
+        real(sub2_dp) :: xl, xr
+        xl = x - 0.5D0*sub2_info%dx
+        xr = x + 0.5D0*sub2_info%dx
+        r0 = min(max(sub2_rof(xl, pf), 0), sub2_nl - 1)
+        w0 = 1.0D0
+        if(r0 < sub2_npl) then
+            if(pf(r0+1) < xr) w0 = max(pf(r0+1) - xl, 0.0D0)/sub2_info%dx
+        end if
+        if(r0 == sub2_nl - 1) w0 = 1.0D0
+    end subroutine sub2_lsplit
+
     !! huge when it is not inside the box (>= B/2).
     pure subroutine sub2_box_lattice(xs, o, pface)
         real(sub2_dp), dimension(1:3), intent(in) :: xs

@@ -70,7 +70,9 @@ subroutine sub2_godunov(sind, dt)
     integer, dimension(1:3) :: str, lo, hi, idx
     real(sub2_dp) :: gam, gm1, smallr, smallp, dx, c, area, dtdx, efloor, ekin, eint, vesc, vmax
     logical :: lflux, lpfix, lecons, lsync
-    integer :: ip, mp, e1, e2, a1, a2, l, ii(1:3)   !! active mode: plane accumulation
+    integer :: ip, mp, e1, e2, a1, a2, l, ii(1:3), q1, q2, c1, c2   !! active mode: plane accumulation
+    real(sub2_dp) :: w1, w2, ww1, ww2, wd, wwd, xf
+    integer :: ic0, cd
     real(sub2_dp) :: fl1, fr1, dl, dr, facl, facr
     !! row buffers (thread-private: locals of a routine called in the parallel region)
     real(sub2_dp), dimension(1:sub2_nn+1, 1:5) :: ql, qr, fr
@@ -429,16 +431,45 @@ subroutine sub2_godunov(sind, dt)
             do mp=1, sub2_npl
                 ip = sub2_array(sind)%pidx(mp,d)
                 if(ip < 1 .or. ip >= nn) cycle
+                !! along d: the RAMSES face lies in grid cell ic0 (ip or ip+1), part wd of it
+                !! below; the restriction splits ic0 the same way, so the transport that
+                !! matches it is (1 - wd) F(lower face of ic0) + wd F(upper face of ic0)
+                xf = dble(ip)*dx - 0.5D0*sub2_info%boxlen
+                if(sub2_array(sind)%pface(mp,d) <= xf) then
+                    ic0 = ip
+                    wd  = (sub2_array(sind)%pface(mp,d) - (xf - dx))/dx
+                else
+                    ic0 = ip + 1
+                    wd  = (sub2_array(sind)%pface(mp,d) - xf)/dx
+                end if
+                wd = min(max(wd, 0.0D0), 1.0D0)
+                do cd=0, 1
+                wwd = merge(1.0D0 - wd, wd, cd == 0)
+                if(wwd <= 0.0D0) cycle
                 do a2=1, nn
+                    call sub2_lsplit((dble(a2) - 0.5D0)*dx - 0.5D0*sub2_info%boxlen, sub2_array(sind)%pface(:,e2), &
+                        & q2, w2)
                     do a1=1, nn
-                        ii(d) = ip + 1;  ii(e1) = a1;  ii(e2) = a2
+                        call sub2_lsplit((dble(a1) - 0.5D0)*dx - 0.5D0*sub2_info%boxlen, sub2_array(sind)%pface(:,e1), &
+                            & q1, w1)
+                        ii(d) = ic0 + cd;  ii(e1) = a1;  ii(e2) = a2
                         key = sub2_keynto1(ii(1), ii(2), ii(3))
-                        l = 1 + sub2_rof((dble(a1) - 0.5D0)*dx - 0.5D0*sub2_info%boxlen, sub2_array(sind)%pface(:,e1)) &
-                          & + sub2_nl*sub2_rof((dble(a2) - 0.5D0)*dx - 0.5D0*sub2_info%boxlen, sub2_array(sind)%pface(:,e2))
-                        sub2_array(sind)%pflux(1:nv,l,mp,d)  = sub2_array(sind)%pflux(1:nv,l,mp,d) + f(key,1:nv)*dt*area
-                        sub2_array(sind)%pstate(1:nv,l,mp,d) = sub2_array(sind)%pstate(1:nv,l,mp,d) &
-                            & + 0.5D0*(h(key-s,1:nv) + h(key,1:nv))*dt*area
+                        !! a face across a lateral RAMSES face is split by its overlap
+                        do c2=0, 1
+                            ww2 = merge(w2, 1.0D0 - w2, c2 == 0)
+                            if(ww2 <= 0.0D0) cycle
+                            do c1=0, 1
+                                ww1 = merge(w1, 1.0D0 - w1, c1 == 0)
+                                if(ww1 <= 0.0D0) cycle
+                                l = 1 + (q1 + c1) + sub2_nl*(q2 + c2)
+                                sub2_array(sind)%pflux(1:nv,l,mp,d)  = sub2_array(sind)%pflux(1:nv,l,mp,d) &
+                                    & + wwd*ww1*ww2*f(key,1:nv)*dt*area
+                                sub2_array(sind)%pstate(1:nv,l,mp,d) = sub2_array(sind)%pstate(1:nv,l,mp,d) &
+                                    & + wwd*ww1*ww2*0.5D0*(h(key-s,1:nv) + h(key,1:nv))*dt*area
+                            end do
+                        end do
                     end do
+                end do
                 end do
             end do
             !$omp end single

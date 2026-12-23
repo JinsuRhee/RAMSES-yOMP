@@ -285,7 +285,8 @@ end subroutine sub2_sync_setup
 !!   F_lab = G(F) + U_lab v_frame,d,  G: Galilean transform of the frame fluxes
 !!   (rho; rho v + rho v_f; E + rho v.v_f + rho v_f^2/2), U_lab the same transform of
 !!   the summed face state (the SUB2 faces move with the frame, the RAMSES faces not),
-!! and the part of the face, (number of SUB2 faces) dx^2/L^2.
+!! and the part of the face, (SUB2 face area in the pair) / L^2; a SUB2 cell across a
+!! RAMSES boundary is split by its overlap (sub2_lsplit), so no part exceeds 1.
 !! sub2_restrict: the grid gas per RAMSES cell (mass, momentum, energy, lab frame) and
 !! the covered fraction of the cell (sub2_synst).
 subroutine sub2_sync_collect()
@@ -298,12 +299,14 @@ subroutine sub2_sync_collect()
     integer, parameter :: nl = sub2_nl, nb = sub2_nbin
     integer, parameter :: nv = 1 + 6*sub2_npair + 6*nb   !! has, fs(1:5,p), count(p), st(1:6,b)
     integer, parameter :: ns = 1 + 6*sub2_npair          !! offset of st
-    integer :: i, k, n, d, e1, e2, l, m, p, ng, key, ic, cnt1, cnt2, b, r1, r2
+    integer :: i, k, n, d, e1, e2, l, m, p, ng, key, ic, b, r1, r2, c1, c2, c3, ix, iy, iz
     integer, dimension(1:sub2_nn,1:3) :: lb
+    real(sub2_dp), dimension(1:sub2_nn,1:3) :: lw0
+    real(sub2_dp) :: wa, wb, wc
     real(sub2_dp), dimension(1:5,1:nb) :: sb
     real(sub2_dp), dimension(1:5) :: h
     integer, dimension(1:3) :: o, gi, ii, li, lg, lw
-    integer, dimension(0:nl-1,1:3) :: nside
+    real(sub2_dp), dimension(0:nl-1,1:3) :: nside
     integer, external :: sub2_sink_entry
     real(sub2_dp) :: hl, dx, lc, sgn
     real(sub2_dp), dimension(1:3) :: vf, xs, xg, xi
@@ -334,13 +337,15 @@ subroutine sub2_sync_collect()
             o(d) = floor((xs(d) - hl)/lc)
         end do
         buf(nv*(k-1)+1) = 1.0D0
-        !! lattice index of every interior index per dimension (cell centres)
+        !! lattice index of the lower edge of every interior index per dimension and the
+        !! part of the cell in it (sub2_lsplit; the rest lies in index + 1); nside: the
+        !! covered length of each lattice cell in dx, never more than lc/dx
+        nside = 0.0D0
         do d=1, 3
             do ic=1, sub2_nn
-                lb(ic,d) = min(max(sub2_rof((dble(ic) - 0.5D0)*dx - hl, g%pface(:,d)), 0), nl-1)
-            end do
-            do r1=0, nl-1
-                nside(r1,d) = count(lb(:,d) == r1)
+                call sub2_lsplit((dble(ic) - 0.5D0)*dx - hl, g%pface(:,d), lb(ic,d), lw0(ic,d))
+                nside(lb(ic,d),d) = nside(lb(ic,d),d) + lw0(ic,d)
+                if(lw0(ic,d) < 1.0D0) nside(lb(ic,d)+1,d) = nside(lb(ic,d)+1,d) + 1.0D0 - lw0(ic,d)
             end do
         end do
 
@@ -371,9 +376,22 @@ subroutine sub2_sync_collect()
             else
                 lw = lg;  sgn = -1.0D0                   !! ghost below: outflow is -d
             end if
-            fl = sgn*g%bflux(ng,1:5)
-            st = g%bstate(ng,1:5)
-            call add_pair(lw, d, fl, st, 1)
+            !! lateral split of the face over the RAMSES cells (same as the interior cell)
+            e1 = 1 + mod(d, 3)
+            e2 = 1 + mod(d+1, 3)
+            do c2=0, 1
+                wb = merge(lw0(ii(e2),e2), 1.0D0 - lw0(ii(e2),e2), c2 == 0)
+                if(wb <= 0.0D0) cycle
+                do c1=0, 1
+                    wa = merge(lw0(ii(e1),e1), 1.0D0 - lw0(ii(e1),e1), c1 == 0)
+                    if(wa <= 0.0D0) cycle
+                    lw(e1) = lb(ii(e1),e1) + c1
+                    lw(e2) = lb(ii(e2),e2) + c2
+                    fl = sgn*wa*wb*g%bflux(ng,1:5)
+                    st = wa*wb*g%bstate(ng,1:5)
+                    call add_pair(lw, d, fl, st, wa*wb)
+                end do
+            end do
         end do
 
         !! planes of the RAMSES faces inside the box (lattice m-1 | m along d), per lateral
@@ -386,15 +404,13 @@ subroutine sub2_sync_collect()
                 do l=1, nl*nl
                     r1 = mod(l-1, nl)
                     r2 = (l-1)/nl
-                    cnt1 = nside(r1,e1)
-                    cnt2 = nside(r2,e2)
-                    if(cnt1*cnt2 == 0) cycle
+                    if(nside(r1,e1)*nside(r2,e2) <= 0.0D0) cycle
                     lw(d)  = m - 1
                     lw(e1) = r1
                     lw(e2) = r2
                     fl = g%pflux(1:5,l,m,d)
                     st = g%pstate(1:5,l,m,d)
-                    call add_pair(lw, d, fl, st, cnt1*cnt2)
+                    call add_pair(lw, d, fl, st, nside(r1,e1)*nside(r2,e2))
                 end do
             end do
         end do
@@ -402,14 +418,33 @@ subroutine sub2_sync_collect()
         !! restriction: grid gas per RAMSES cell b (bins of the box lattice), lab frame
         if(sub2_restrict) then
             sb = 0.0D0
-            !$omp parallel do private(key,b,h) reduction(+:sb) schedule(static)
+            !! each grid cell split over up to 8 RAMSES cells by its overlap per axis
+            !$omp parallel do private(key,b,h,ix,iy,iz,c1,c2,c3,wa,wb,wc) reduction(+:sb) schedule(static)
             do key=1, sub2_info%ntot
-                if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
-                if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
-                if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-                b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
+                ix = sub2_key1tox(key);  iy = sub2_key1toy(key);  iz = sub2_key1toz(key)
+                if(ix < 1 .or. ix > sub2_nn) cycle
+                if(iy < 1 .or. iy > sub2_nn) cycle
+                if(iz < 1 .or. iz > sub2_nn) cycle
                 h = sub2_array(i)%hydro(key,1:5)
-                sb(:,b) = sb(:,b) + h
+                if(lw0(ix,1) >= 1.0D0 .and. lw0(iy,2) >= 1.0D0 .and. lw0(iz,3) >= 1.0D0) then
+                    b = sub2_bin((/lb(ix,1), lb(iy,2), lb(iz,3)/))
+                    sb(:,b) = sb(:,b) + h
+                    cycle
+                end if
+                do c3=0, 1
+                    wc = merge(lw0(iz,3), 1.0D0 - lw0(iz,3), c3 == 0)
+                    if(wc <= 0.0D0) cycle
+                    do c2=0, 1
+                        wb = merge(lw0(iy,2), 1.0D0 - lw0(iy,2), c2 == 0)
+                        if(wb <= 0.0D0) cycle
+                        do c1=0, 1
+                            wa = merge(lw0(ix,1), 1.0D0 - lw0(ix,1), c1 == 0)
+                            if(wa <= 0.0D0) cycle
+                            b = sub2_bin((/lb(ix,1)+c1, lb(iy,2)+c2, lb(iz,3)+c3/))
+                            sb(:,b) = sb(:,b) + wa*wb*wc*h
+                        end do
+                    end do
+                end do
             end do
             !$omp end parallel do
             do b=1, nb
@@ -418,7 +453,7 @@ subroutine sub2_sync_collect()
                 h(5)   = h(5) + sum(h(2:4)*vf) + 0.5D0*h(1)*sum(vf**2)
                 h(2:4) = h(2:4) + h(1)*vf
                 buf(nv*(k-1)+ns+6*(b-1)+1:nv*(k-1)+ns+6*(b-1)+5) = h
-                buf(nv*(k-1)+ns+6*b) = dble(nside(sub2_binr(b,1),1)*nside(sub2_binr(b,2),2)*nside(sub2_binr(b,3),3)) &
+                buf(nv*(k-1)+ns+6*b) = nside(sub2_binr(b,1),1)*nside(sub2_binr(b,2),2)*nside(sub2_binr(b,3),3) &
                     & *(dx/lc)**3
             end do
         end if
@@ -449,7 +484,8 @@ contains
     !! face state st (frame) of nf SUB2 faces to the pair (lower cell lw, d) of entry k
     subroutine add_pair(lw, dd, fl, st, nf)
         integer, dimension(1:3), intent(in) :: lw
-        integer, intent(in) :: dd, nf
+        integer, intent(in) :: dd
+        real(sub2_dp), intent(in) :: nf
         real(sub2_dp), dimension(1:5), intent(in) :: fl, st
         real(sub2_dp), dimension(1:5) :: fo, so
         integer :: pp, i0
@@ -467,7 +503,7 @@ contains
         i0 = nv*(k-1) + 1 + 5*(pp-1)
         buf(i0+1:i0+5) = buf(i0+1:i0+5) + fo
         i0 = nv*(k-1) + 1 + 5*sub2_npair + pp
-        buf(i0) = buf(i0) + dble(nf)
+        buf(i0) = buf(i0) + nf
     end subroutine add_pair
 end subroutine sub2_sync_collect
 !################################################################
@@ -493,11 +529,13 @@ subroutine sub2_src_apply(i)
 
     integer, intent(in) :: i
     integer, parameter :: nb = sub2_nbin
-    integer :: k, b, d, ic, key
+    integer :: k, b, d, ic, key, nw, j
     integer, dimension(1:sub2_nn,1:3) :: lb
-    integer, dimension(1:3) :: o
-    real(sub2_dp) :: hl, lc, dx, vol, f, rho, ek, gam, smallp
-    real(sub2_dp), dimension(1:3) :: xs, vf
+    real(sub2_dp), dimension(1:sub2_nn,1:3) :: lw0
+    integer, dimension(1:8) :: bw
+    real(sub2_dp), dimension(1:8) :: ww
+    real(sub2_dp) :: hl, lc, dx, vol, f, rho, ek, gam, smallp, se, qe
+    real(sub2_dp), dimension(1:3) :: vf, pe
     real(sub2_dp), dimension(1:5) :: du
     real(sub2_dp), dimension(1:5,1:nb) :: gb, tb
     real(sub2_dp), dimension(1:3,1:nb) :: dv
@@ -516,24 +554,22 @@ subroutine sub2_src_apply(i)
     vol = dx**3
     gam = sub2_ramparam%gamma
     smallp = sub2_ramparam%smallp
-    xs = sub2_sinkarray(g%sink_ind)%sink_pos
     vf = g%vframe
-    o  = sub2_syno(:,k)
+    !! the same split of the grid cells over the RAMSES cells as sub2_sync_collect
     do d=1, 3
         do ic=1, sub2_nn
-            lb(ic,d) = min(max(floor((xs(d) + (dble(ic) - 0.5D0)*dx - hl)/lc) - o(d), 0), sub2_nl-1)
+            call sub2_lsplit((dble(ic) - 0.5D0)*dx - hl, g%pface(:,d), lb(ic,d), lw0(ic,d))
         end do
     end do
 
     !! grid gas per cell b (frame)
     gb = 0.0D0
-    !$omp parallel do private(key,b) reduction(+:gb) schedule(static)
+    !$omp parallel do private(key,bw,ww,nw,j) reduction(+:gb) schedule(static)
     do key=1, sub2_info%ntot
-        if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
-        if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
-        if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-        b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
-        gb(:,b) = gb(:,b) + g%hydro(key,1:5)
+        call weights(key, bw, ww, nw)
+        do j=1, nw
+            gb(:,bw(j)) = gb(:,bw(j)) + ww(j)*g%hydro(key,1:5)
+        end do
     end do
     !$omp end parallel do
     gb = gb*vol
@@ -562,20 +598,29 @@ subroutine sub2_src_apply(i)
         return
     end if
 
-    !! pass 1: mass scale and velocity change; kinetic energy they add per b
+    !! pass 1: mass scale and velocity change (a cell across a boundary takes the
+    !! weighted sum of its cells' changes); kinetic energy they add, shared out by weight
     kb = 0.0D0
-    !$omp parallel do private(key,b,rho,ek) reduction(+:kb) schedule(static)
+    !$omp parallel do private(key,bw,ww,nw,j,rho,ek,se,pe) reduction(+:kb) schedule(static)
     do key=1, sub2_info%ntot
-        if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
-        if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
-        if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-        b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
-        if(s(b) == 1.0D0 .and. all(tb(:,b) == 0.0D0)) cycle
-        g%hydro(key,1:5) = g%hydro(key,1:5)*s(b)
+        call weights(key, bw, ww, nw)
+        if(nw == 0) cycle
+        se = 0.0D0
+        pe = 0.0D0
+        do j=1, nw
+            se = se + ww(j)*s(bw(j))
+            pe = pe + ww(j)*s(bw(j))*dv(:,bw(j))
+        end do
+        if(se == 1.0D0 .and. all(pe == 0.0D0)) cycle
         rho = g%hydro(key,1)
         ek  = 0.5D0*sum(g%hydro(key,2:4)**2)/rho
-        g%hydro(key,2:4) = g%hydro(key,2:4) + rho*dv(:,b)
-        kb(b) = kb(b) + 0.5D0*sum(g%hydro(key,2:4)**2)/rho - ek
+        g%hydro(key,2:4) = g%hydro(key,2:4)*se + rho*pe
+        g%hydro(key,1)   = rho*se
+        g%hydro(key,5)   = g%hydro(key,5)*se
+        ek  = 0.5D0*sum(g%hydro(key,2:4)**2)/g%hydro(key,1) - se*ek
+        do j=1, nw
+            kb(bw(j)) = kb(bw(j)) + ww(j)*ek
+        end do
     end do
     !$omp end parallel do
 
@@ -585,19 +630,50 @@ subroutine sub2_src_apply(i)
         if(all(tb(:,b) == 0.0D0)) cycle
         qb(b) = (tb(5,b) - (s(b) - 1.0D0)*gb(5,b) - kb(b)*vol)/(s(b)*gb(1,b))
     end do
-    !$omp parallel do private(key,b,rho,ek) schedule(static)
+    !$omp parallel do private(key,bw,ww,nw,j,rho,ek,qe) schedule(static)
     do key=1, sub2_info%ntot
-        if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
-        if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
-        if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-        b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
-        if(all(tb(:,b) == 0.0D0)) cycle
+        call weights(key, bw, ww, nw)
+        if(nw == 0) cycle
+        qe = 0.0D0
+        do j=1, nw
+            qe = qe + ww(j)*s(bw(j))*qb(bw(j))
+        end do
+        if(qe == 0.0D0) cycle
+        !! rho now holds s_e rho_old: heat per old mass s_b q_b, weighted
         rho = g%hydro(key,1)
-        g%hydro(key,5) = g%hydro(key,5) + rho*qb(b)
+        g%hydro(key,5) = g%hydro(key,5) + rho*qe/sum(ww(1:nw)*s(bw(1:nw)))
         ek  = 0.5D0*sum(g%hydro(key,2:4)**2)/rho
         g%hydro(key,5) = max(g%hydro(key,5), ek + rho*smallp/(gam - 1.0D0))
     end do
     !$omp end parallel do
     end associate
 
+contains
+    !! RAMSES cells (bins) of grid cell key and the part of the cell in each
+    subroutine weights(key, bw, ww, nw)
+        integer, intent(in) :: key
+        integer, dimension(1:8), intent(out) :: bw
+        real(sub2_dp), dimension(1:8), intent(out) :: ww
+        integer, intent(out) :: nw
+        integer :: ix, iy, iz, c1, c2, c3
+        real(sub2_dp) :: wa, wb, wc
+        nw = 0
+        ix = sub2_key1tox(key);  iy = sub2_key1toy(key);  iz = sub2_key1toz(key)
+        if(ix < 1 .or. ix > sub2_nn .or. iy < 1 .or. iy > sub2_nn .or. iz < 1 .or. iz > sub2_nn) return
+        do c3=0, 1
+            wc = merge(lw0(iz,3), 1.0D0 - lw0(iz,3), c3 == 0)
+            if(wc <= 0.0D0) cycle
+            do c2=0, 1
+                wb = merge(lw0(iy,2), 1.0D0 - lw0(iy,2), c2 == 0)
+                if(wb <= 0.0D0) cycle
+                do c1=0, 1
+                    wa = merge(lw0(ix,1), 1.0D0 - lw0(ix,1), c1 == 0)
+                    if(wa <= 0.0D0) cycle
+                    nw = nw + 1
+                    bw(nw) = sub2_bin((/lb(ix,1)+c1, lb(iy,2)+c2, lb(iz,3)+c3/))
+                    ww(nw) = wa*wb*wc
+                end do
+            end do
+        end do
+    end subroutine weights
 end subroutine sub2_src_apply
