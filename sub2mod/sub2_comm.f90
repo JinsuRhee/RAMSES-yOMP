@@ -1349,6 +1349,18 @@ subroutine sub2_level_update()
     end if
     sub2_lev = lnew
     sub2_info%lcell = sub2_ramparam%scale*0.5D0**sub2_lev
+    lold = sub2_hlev
+    sub2_hlev = sub2_lev
+    if(sub2_info%boxlen < sub2_box_minl*sub2_info%lcell) sub2_hlev = -1
+    if(sub2_hlev /= lold .and. sub2_ramparam%myid == 1) then
+        if(sub2_hlev < 0) then
+            write(*,'(a,i3,a,f7.4,a)') ' SUBSUB sub2_level_update: level', sub2_lev, '  B/L =', &
+                & sub2_info%boxlen/sub2_info%lcell, ' < sub2_box_minl: the grids wait'
+        else
+            write(*,'(a,i3,a,f7.4)') ' SUBSUB sub2_level_update: grids run at level', sub2_hlev, '  B/L =', &
+                & sub2_info%boxlen/sub2_info%lcell
+        end if
+    end if
     if(sub2_info%boxlen >= dble(sub2_nl - 1)*sub2_info%lcell*(1.0D0 - 1.0D-12)) then
         if(sub2_ramparam%myid == 1) then
             write(*,'(a,i3,a,es12.4,a,es12.4)') ' SUBSUB sub2_level_update: level', sub2_lev, '  box', &

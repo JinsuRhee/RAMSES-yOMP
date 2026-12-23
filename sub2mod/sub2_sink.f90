@@ -225,7 +225,7 @@ end subroutine sub2_spin_mass
 subroutine sub2_grow(ilevel)
   use amr_commons, only: dp, nlevelmax, spin_bh, dtnew
   use pm_commons, only: nsink, nsinkmax, msink, spinmag, dMEdoverdt, dMBHoverdt, dMEd_coarse, dMsmbh_all
-  use sub2_commons, only: sub2_on, sub2_smbh, sub2_ramparam, sub2_lev
+  use sub2_commons, only: sub2_on, sub2_smbh, sub2_ramparam, sub2_hlev
   implicit none
   integer,intent(in)::ilevel
   integer::isink
@@ -235,7 +235,7 @@ subroutine sub2_grow(ilevel)
   real(dp),external::sub2_grid_mdot,sub2_eps_spin
 
   if(.not.sub2_on .or. .not.sub2_smbh)return
-  if(ilevel/=sub2_lev .or. nsink==0)return
+  if(ilevel/=sub2_hlev .or. nsink==0)return
 
   any_sub2=.false.
   do isink=1,nsink

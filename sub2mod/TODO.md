@@ -196,6 +196,8 @@ references). Updated 2026-12-21.
   - while the deep levels are not refined yet (start of a run) B/L is small and SUB2 runs
     on the coarse level;
   - B > L (`sub2_box_factor` > 1) needs a conservation check over a longer run.
+  - `test/test9_ramses/patch/amr_step.f90` is a copy of `amr/amr_step.f90` with test hooks;
+    every SUB2 hook change must be made in both (it kept `nlevelmax` until 2026-12-23).
 - The ghosts are extrapolated in time, not interpolated. A change of the finest level
   within a coarse step could integrate part of the time twice or skip it.
 - No speed cap for very fast boundary states.

@@ -650,6 +650,11 @@ module sub2_commons
     !!       refined to); its cell size is sub2_info%lcell. The SUB2 hooks of amr_step and
     !!       godfine1 run at this level. 0: not set yet.
     integer :: sub2_lev = 0
+    !!       sub2_hlev: the level of the hooks, sub2_lev while B >= sub2_box_minl L, else -1:
+    !!       the grids wait (no fine step, no exchange) until the deep levels exist (start
+    !!       of a run: the box is then much smaller than the cells it lies in).
+    integer :: sub2_hlev = -1
+    real(sub2_dp), parameter :: sub2_box_minl = 0.5D0
     real(sub2_dp) :: sub2_box_aexp = 1.0D0          !! aexp of the last box size (sub2_box_remap)
 
 contains
