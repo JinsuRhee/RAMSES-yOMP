@@ -101,8 +101,9 @@ references). Updated 2026-12-21.
   - Stage 3 limits: accretion and feedback cells of a satellite stop at the grid edge; the
     models see only the satellite's own mass (host potential not in the Bondi radius or
     the binding test of `auto`).
-  - DF open: the particle background has no test yet (needs a particle IC, server); no
-    cosmological test run; the host's own friction with particles uses the mean within
+  - DF open: the particle background has no physics test yet (only a code check: 20k DM
+    particles from an ascii IC, 2 ranks, the oct-pruned profile equal to the loop over
+    every particle, 2026-12-23); no cosmological test run; the host's own friction with particles uses the mean within
     the first radius with sub2_df_nmin particles; only the Hernquist potential as
     analytic background; gas DF of the hosts (RAMSES resolves the wake beyond dx_min).
   - livebc1/2/3: the ghost potential is the RAMSES phi, which holds the softened clouds

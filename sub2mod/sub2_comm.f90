@@ -1119,8 +1119,12 @@ end subroutine sub2_updatetime
 !! (collective, sub2_coarse). Log bins between 0.05 dx_min and sub2_df_rmax dx_min
 !! (edges sub2_dfr); sub2_dfp(j,:,i): cumulative within edge j of sink index i: number,
 !! mass, mass*v (3), mass*v^2. Particles inside the first edge go to bin 1.
+!!   Only the octs near a sink are visited: an oct whose box, widened by one oct size
+!!   (particles linked to it may lie just outside it), is farther than rmax from every
+!!   sink along some axis holds no particle of any profile.
 subroutine sub2_df_measure()
-    use amr_commons, only: active, boxlen, dp, levelmin, myid, nlevelmax, numbl
+    use amr_commons, only: active, boxlen, dp, icoarse_max, icoarse_min, jcoarse_min, kcoarse_min, &
+         & levelmin, myid, nlevelmax, numbl, xg
     use pm_commons, only: headp, idsink, is_dm, is_star, mp, nextp, nsink, nsinkmax, numbp, typep, vp, xp, &
          & xsink
     use sub2_commons
@@ -1130,10 +1134,11 @@ subroutine sub2_df_measure()
     implicit none
 
     integer, parameter :: nq = 6
-    integer :: i, j, ilevel, igrid, jgrid, ipart, npart1, nc, ib
-    integer, dimension(:), allocatable :: ic
-    real(dp) :: dxmin, r0, rmax, dl, r
-    real(dp), dimension(1:3) :: d
+    integer :: i, j, ilevel, igrid, jgrid, ipart, npart1, nc, ib, nn, k
+    integer, dimension(:), allocatable :: ic, inear
+    real(dp) :: dxmin, r0, rmax, dl, r, scale, reach
+    real(dp), dimension(1:3) :: d, skip_loc
+    real(dp), dimension(:,:), allocatable :: xc
     real(dp), dimension(:), allocatable :: buf
 #ifndef WITHOUTMPI
     integer :: info
@@ -1157,25 +1162,44 @@ subroutine sub2_df_measure()
     end do
 
     !! profile centres
-    allocate(ic(1:nsink))
+    allocate(ic(1:nsink), inear(1:nsink), xc(1:3,1:nsink))
     nc = 0
     do i=1, nsink
         if(any(sub2_satid(1:sub2_nsat) == idsink(i))) cycle
         nc = nc + 1
         ic(nc) = i
+        xc(1:3,nc) = xsink(i,1:3)
         sub2_dfpid(i) = idsink(i)
     end do
+
+    !! oct centre xg (coarse-cell units) -> code length: (xg - skip_loc)*scale
+    scale    = boxlen/dble(icoarse_max - icoarse_min + 1)
+    skip_loc = (/dble(icoarse_min), dble(jcoarse_min), dble(kcoarse_min)/)
 
     allocate(buf(1:(sub2_dfnb+1)*nq*nsink))
     buf = 0.0D0
     do ilevel=levelmin, nlevelmax
+        !! oct half width (0.5**ilevel coarse cells) plus one oct size (2 x that)
+        reach = rmax + 3.0D0*0.5D0**ilevel*scale
         do jgrid=1, numbl(myid, ilevel)
             igrid  = active(ilevel)%igrid(jgrid)
             npart1 = numbp(igrid)
+            if(npart1 == 0) cycle
+            !! sinks within reach of this oct
+            nn = 0
+            do i=1, nc
+                d = (xg(igrid,1:3) - skip_loc)*scale - xc(1:3,i)
+                d = d - boxlen*nint(d/boxlen)
+                if(any(abs(d) > reach)) cycle
+                nn = nn + 1
+                inear(nn) = i
+            end do
+            if(nn == 0) cycle
             ipart  = headp(igrid)
             do j=1, npart1
                 if(is_star(typep(ipart)) .or. is_dm(typep(ipart))) then
-                    do i=1, nc
+                    do k=1, nn
+                        i = inear(k)
                         d = xp(ipart,1:3) - xsink(ic(i),1:3)
                         d = d - boxlen*nint(d/boxlen)
                         r = sqrt(sum(d**2))
@@ -1201,7 +1225,7 @@ subroutine sub2_df_measure()
             sub2_dfp(j,:,i) = sub2_dfp(j-1,:,i) + buf(idx(i,j,1):idx(i,j,nq))
         end do
     end do
-    deallocate(buf, ic)
+    deallocate(buf, ic, inear, xc)
 
 contains
     integer function idx(is, jb, q)
