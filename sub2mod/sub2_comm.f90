@@ -1346,6 +1346,13 @@ subroutine sub2_level_update()
         end do
         sub2_srcon = .false.
         if(allocated(sub2_srcmk)) sub2_srcmk = 0.0D0
+        !! RAMSES split the parent mass over the new cells its own way (or merged the
+        !! children): match the grid mass per cell again (sub2_ic_match, next fine step)
+        if(sub2_active) then
+            do i=1, sub2_info%indend
+                if(allocated(sub2_array(i)%hydro)) sub2_array(i)%ic_fix = .true.
+            end do
+        end if
     end if
     sub2_lev = lnew
     sub2_info%lcell = sub2_ramparam%scale*0.5D0**sub2_lev

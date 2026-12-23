@@ -206,6 +206,7 @@ subroutine t9_diag(ilevel)
            fb = sub2_synst(6,:,k)
            mb = sub2_synst(1,:,k)
         end if
+        if(all(fb <= 0.0d0)) cycle                             !! before the first sync
         vol = sub2_info%lcell**3                               !! RAMSES cell of the SUB2 level
         mcov = 0.0d0
         mrf = 0.0d0; msf = 0.0d0; mrp = 0.0d0; msp = 0.0d0; nfull = 0

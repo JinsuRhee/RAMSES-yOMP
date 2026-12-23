@@ -491,25 +491,45 @@ end subroutine sub2_set_ic
 !!   sub2_set_ic fills the grid from the host cell when the grid is created; RAMSES
 !!   may refine that cell afterwards (sink_refine, AMR), and the refined cells hold
 !!   another split of the parent mass. The transport exchange keeps the difference
-!!   constant, so it is removed here: all conservative variables of the interior are
-!!   scaled by s = M_R/M_S (velocity and specific energy unchanged), with
-!!     M_R = sum over the overlapping records of rho_c V(cell ^ box),
-!!     M_S = sum over the interior of rho dV.
-!!   Sink at a cell centre: grid mass = cell mass. Box across several cells: the mass
-!!   of their covered parts at uniform density, the only split RAMSES knows.
+!!   of every RAMSES cell constant, so it is removed here, per RAMSES cell b of the
+!!   box lattice: M_R(b) = sum over the overlapping records in b of rho_c V(cell ^ box)
+!!   (uniform density in a cell, the only split RAMSES knows), M_S(b) the grid mass in
+!!   b with the split of sub2_sync_collect (sub2_lsplit). Every interior cell is
+!!   scaled by s_c = sum_b w_b(c) s_b (velocity and specific energy unchanged), the
+!!   s_b found by a fixed-point iteration (cells across a RAMSES face couple
+!!   neighbouring b) until M_S(b) = M_R(b) to round-off.
 !!   Waits (ic_fix kept) while an overlapping cell is coarser than the SUB2 level.
 subroutine sub2_ic_match(sind, kb0, kb1)
     use sub2_commons
     implicit none
 
     integer, intent(in) :: sind, kb0, kb1
-    integer :: kb, d, key
-    real(sub2_dp) :: lf, hl, ov, vol, mr, ms, s
+    integer, parameter :: nb = sub2_nbin
+    integer :: kb, d, key, it, ic, k, j, nw, b
+    integer, dimension(1:3) :: o, rl
+    integer, dimension(1:sub2_nn,1:3) :: lb
+    real(sub2_dp), dimension(1:sub2_nn,1:3) :: lw0
+    real(sub2_dp), dimension(1:sub2_npl,1:3) :: pf
+    integer, dimension(1:8) :: bw
+    real(sub2_dp), dimension(1:8) :: ww
+    real(sub2_dp) :: lf, hl, ov, vol, err, sc, mrt, mst
     real(sub2_dp), dimension(1:3) :: xk
+    real(sub2_dp), dimension(1:nb) :: mr, ms, sb
+    integer, external :: sub2_sink_entry
     character(len=160) :: msg
 
     lf = sub2_info%boxlen
     hl = 0.5D0*lf
+    k  = sub2_sink_entry(sind)
+    if(k == 0) return
+    call sub2_box_lattice(sub2_sinkarray(k)%sink_pos, o, pf)
+    do d=1, 3
+        do ic=1, sub2_nn
+            call sub2_lsplit((dble(ic) - 0.5D0)*sub2_info%dx - hl, pf(:,d), lb(ic,d), lw0(ic,d))
+        end do
+    end do
+
+    !! RAMSES mass of the covered part per lattice cell
     mr = 0.0D0
     do kb=kb0, kb1
         xk = sub2_bc(sub2_bc_x:sub2_bc_x+2, kb)
@@ -520,36 +540,99 @@ subroutine sub2_ic_match(sind, kb0, kb1)
         end do
         if(vol <= 1.0D-12*lf**3) cycle
         if(nint(sub2_bc(sub2_bc_lev, kb)) < sub2_lev) return               !! not refined yet: later
-        mr = mr + sub2_bc(sub2_bc_u, kb)*vol
+        do d=1, 3
+            rl(d) = min(max(sub2_rof(xk(d), pf(:,d)), 0), sub2_nl-1)
+        end do
+        b = sub2_bin(rl)
+        mr(b) = mr(b) + sub2_bc(sub2_bc_u, kb)*vol
     end do
-
-    ms = 0.0D0
-    !$omp parallel do private(key) reduction(+:ms) schedule(static)
-    do key=1, sub2_info%ntot
-        if(is_interior(key)) ms = ms + sub2_array(sind)%hydro(key,1)
-    end do
-    !$omp end parallel do
-    ms = ms*sub2_info%dx**3
     sub2_array(sind)%ic_fix = .false.
-    if(ms <= 0.0D0 .or. mr <= 0.0D0) return
-    s = mr/ms
 
-    !$omp parallel do private(key) schedule(static)
+    !! fixed point: s_b <- s_b M_R(b)/M_S(b; s)
+    sb = 1.0D0
+    do it=1, 500
+        call binmass(ms)
+        err = 0.0D0
+        do b=1, nb
+            if(ms(b) <= 0.0D0 .or. mr(b) <= 0.0D0) cycle
+            err   = max(err, abs(mr(b)/ms(b) - 1.0D0))
+            sb(b) = sb(b)*mr(b)/ms(b)
+        end do
+        if(err < 1.0D-12) exit
+    end do
+    mst = sum(ms, mask=mr > 0.0D0)
+    mrt = sum(mr, mask=ms > 0.0D0)
+
+    !$omp parallel do private(key,bw,ww,nw,j,sc) schedule(static)
     do key=1, sub2_info%ntot
-        if(is_interior(key)) sub2_array(sind)%hydro(key,1:sub2_nhydro) = s*sub2_array(sind)%hydro(key,1:sub2_nhydro)
+        call weights(key, bw, ww, nw)
+        if(nw == 0) cycle
+        sc = 0.0D0
+        do j=1, nw
+            sc = sc + ww(j)*sb(bw(j))
+        end do
+        sub2_array(sind)%hydro(key,1:sub2_nhydro) = sc*sub2_array(sind)%hydro(key,1:sub2_nhydro)
     end do
     !$omp end parallel do
-    if(sub2_debug .or. abs(s - 1.0D0) > 1.0D-10) then
-        write(msg,'(a,i8,a,es12.4)') 'sink', sub2_array(sind)%sink_id, ': grid mass matched to the RAMSES cells, s - 1 =', s - 1.0D0
+    if(sub2_debug .or. maxval(abs(sb - 1.0D0)) > 1.0D-10) then
+        write(msg,'(a,i8,a,2es11.3,a,i4,a,es9.2)') 'sink', sub2_array(sind)%sink_id, &
+            & ': grid mass matched per RAMSES cell, s_b - 1 in', minval(sb) - 1.0D0, maxval(sb) - 1.0D0, &
+            & ', iterations', it, ', residual', err
         call sub2_log(trim(msg), 'sub2_ic_match')
     end if
 
 contains
-    logical function is_interior(k)
-        integer, intent(in) :: k
-        is_interior = all((/sub2_key1tox(k), sub2_key1toy(k), sub2_key1toz(k)/) >= 1) .and. &
-            & all((/sub2_key1tox(k), sub2_key1toy(k), sub2_key1toz(k)/) <= sub2_nn)
-    end function is_interior
+    !! grid mass per lattice cell with the scale sb applied
+    subroutine binmass(mb)
+        real(sub2_dp), dimension(1:nb), intent(out) :: mb
+        integer :: kk, jj, n8
+        integer, dimension(1:8) :: b8
+        real(sub2_dp), dimension(1:8) :: w8
+        real(sub2_dp) :: s8
+        mb = 0.0D0
+        !$omp parallel do private(kk,b8,w8,n8,jj,s8) reduction(+:mb) schedule(static)
+        do kk=1, sub2_info%ntot
+            call weights(kk, b8, w8, n8)
+            if(n8 == 0) cycle
+            s8 = 0.0D0
+            do jj=1, n8
+                s8 = s8 + w8(jj)*sb(b8(jj))
+            end do
+            do jj=1, n8
+                mb(b8(jj)) = mb(b8(jj)) + w8(jj)*s8*sub2_array(sind)%hydro(kk,1)
+            end do
+        end do
+        !$omp end parallel do
+        mb = mb*sub2_info%dx**3
+    end subroutine binmass
+
+    !! lattice cells (bins) of grid cell kk and the part of the cell in each
+    subroutine weights(kk, bw8, ww8, n8)
+        integer, intent(in) :: kk
+        integer, dimension(1:8), intent(out) :: bw8
+        real(sub2_dp), dimension(1:8), intent(out) :: ww8
+        integer, intent(out) :: n8
+        integer :: ix, iy, iz, c1, c2, c3
+        real(sub2_dp) :: wa, wb, wc
+        n8 = 0
+        ix = sub2_key1tox(kk);  iy = sub2_key1toy(kk);  iz = sub2_key1toz(kk)
+        if(ix < 1 .or. ix > sub2_nn .or. iy < 1 .or. iy > sub2_nn .or. iz < 1 .or. iz > sub2_nn) return
+        do c3=0, 1
+            wc = merge(lw0(iz,3), 1.0D0 - lw0(iz,3), c3 == 0)
+            if(wc <= 0.0D0) cycle
+            do c2=0, 1
+                wb = merge(lw0(iy,2), 1.0D0 - lw0(iy,2), c2 == 0)
+                if(wb <= 0.0D0) cycle
+                do c1=0, 1
+                    wa = merge(lw0(ix,1), 1.0D0 - lw0(ix,1), c1 == 0)
+                    if(wa <= 0.0D0) cycle
+                    n8 = n8 + 1
+                    bw8(n8) = sub2_bin((/lb(ix,1)+c1, lb(iy,2)+c2, lb(iz,3)+c3/))
+                    ww8(n8) = wa*wb*wc
+                end do
+            end do
+        end do
+    end subroutine weights
 end subroutine sub2_ic_match
 !################################################################
 !################################################################
