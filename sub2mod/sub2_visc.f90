@@ -65,7 +65,7 @@ subroutine sub2_viscosity(sind, dt)
     half   = 0.5D0*sub2_info%boxlen
     gam    = sub2_ramparam%gamma
     smallr = sub2_ramparam%smallr
-    smallp = sub2_ramparam%smallc**2/gam
+    smallp = sub2_ramparam%smallp
     str    = (/1, sub2_mg(0)%sy, sub2_mg(0)%sz/)
     lper   = sub2_bc_mode == sub2_bc_periodic
     lgrav  = sub2_visc_mode == sub2_visc_alpham .or. sub2_visc_vsup > 0.0D0

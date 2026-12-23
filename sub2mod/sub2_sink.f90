@@ -28,20 +28,8 @@ integer function sub2_acc_entry(isink)
   use sub2_commons, only: sub2_accn, sub2_accid
   implicit none
   integer,intent(in)::isink
-  integer::k
-  sub2_acc_entry=0
-  if(isink<=sub2_accn)then
-     if(sub2_accid(isink)==idsink(isink))then
-        sub2_acc_entry=isink
-        return
-     end if
-  end if
-  do k=1,sub2_accn
-     if(sub2_accid(k)==idsink(isink))then
-        sub2_acc_entry=k
-        return
-     end if
-  end do
+  integer,external::sub2_find_id
+  sub2_acc_entry=sub2_find_id(idsink(isink),sub2_accid,sub2_accn,isink)
 end function sub2_acc_entry
 !################################################################
 !################################################################
@@ -94,13 +82,10 @@ integer function sub2_merge_root(isink)
   implicit none
   integer,intent(in)::isink
   integer::k
+  integer,external::sub2_find_id
   sub2_merge_root=idsink(isink)
-  do k=1,sub2_nmrg
-     if(sub2_mrgid(k)==idsink(isink))then
-        sub2_merge_root=sub2_mrgroot(k)
-        return
-     end if
-  end do
+  k=sub2_find_id(idsink(isink),sub2_mrgid,sub2_nmrg,1)
+  if(k>0)sub2_merge_root=sub2_mrgroot(k)
 end function sub2_merge_root
 !################################################################
 !################################################################
@@ -127,19 +112,18 @@ end function sub2_is_sat
 subroutine sub2_nbody_fixsink
   use amr_commons, only: ndim
   use pm_commons, only: nsink, idsink, xsink, vsink
-  use sub2_commons
+  use sub2_commons, only: sub2_on, sub2_nsat, sub2_satid, sub2_satx, sub2_satv, sub2_dtlast, sub2_ramparam
   implicit none
   integer::s, i
+  integer,external::sub2_find_id
   real(kind=8),dimension(1:3)::x
   if(.not.sub2_on .or. sub2_nsat==0)return
   do s=1,sub2_nsat
-     do i=1,nsink
-        if(idsink(i)/=sub2_satid(s))cycle
-        x = modulo(sub2_satx(:,s) + sub2_satv(:,s)*sub2_dtlast, sub2_ramparam%boxlen)
-        xsink(i,1:ndim) = x(1:ndim)
-        vsink(i,1:ndim) = sub2_satv(1:ndim,s)
-        exit
-     end do
+     i=sub2_find_id(sub2_satid(s),idsink,nsink,1)
+     if(i==0)cycle
+     x = modulo(sub2_satx(:,s) + sub2_satv(:,s)*sub2_dtlast, sub2_ramparam%boxlen)
+     xsink(i,1:ndim) = x(1:ndim)
+     vsink(i,1:ndim) = sub2_satv(1:ndim,s)
   end do
 end subroutine sub2_nbody_fixsink
 !################################################################
@@ -175,7 +159,7 @@ subroutine sub2_set_jsink
   use sub2_commons, only: sub2_on, sub2_smbh, sub2_accjg, sub2_nsat, sub2_satid, sub2_sathost
   implicit none
   integer::isink,k,s,ih
-  integer,external::sub2_sink_role,sub2_acc_entry
+  integer,external::sub2_sink_role,sub2_acc_entry,sub2_find_id
   if(.not.sub2_on .or. .not.sub2_smbh)return
   !! sinks that accreted in the window (with a grid or nbody satellites)
   do isink=1,nsink
@@ -187,11 +171,8 @@ subroutine sub2_set_jsink
   end do
   !! nbody satellites without accretion of their own in the window: the jsink of their host
   do s=1,sub2_nsat
-     isink=0; ih=0
-     do k=1,nsink
-        if(idsink(k)==sub2_satid(s))isink=k
-        if(idsink(k)==sub2_sathost(s))ih=k
-     end do
+     isink=sub2_find_id(sub2_satid(s),idsink,nsink,1)
+     ih=sub2_find_id(sub2_sathost(s),idsink,nsink,1)
      if(isink==0 .or. ih==0)cycle
      k=sub2_acc_entry(isink)
      if(k>0)then
@@ -219,14 +200,11 @@ subroutine sub2_spin_mass(dmbh)
   implicit none
   real(kind=8),dimension(1:nsinkmax),intent(inout)::dmbh
   integer::i,isink
+  integer,external::sub2_find_id
   if(.not.sub2_on)return
   do i=1,sub2_nspin
-     do isink=1,nsink
-        if(idsink(isink)==sub2_spinid(i))then
-           dmbh(isink)=dmbh(isink)+sub2_spindm(i)
-           exit
-        end if
-     end do
+     isink=sub2_find_id(sub2_spinid(i),idsink,nsink,i)
+     if(isink>0)dmbh(isink)=dmbh(isink)+sub2_spindm(i)
   end do
   sub2_nspin=0
 end subroutine sub2_spin_mass
@@ -245,44 +223,28 @@ end subroutine sub2_spin_mass
 !!                the other sinks get dm = 0 there (their eps_sink is only recomputed)
 !! The same on every rank (replicated sink arrays).
 subroutine sub2_grow(ilevel)
-  use amr_commons
-  use pm_commons
-  use sub2_commons, only: sub2_on, sub2_smbh
+  use amr_commons, only: dp, nlevelmax, spin_bh, dtnew
+  use pm_commons, only: nsink, nsinkmax, msink, spinmag, dMEdoverdt, dMBHoverdt, dMEd_coarse, dMsmbh_all
+  use sub2_commons, only: sub2_on, sub2_smbh, sub2_ramparam
   implicit none
   integer,intent(in)::ilevel
   integer::isink
   logical::any_sub2
-  real(dp)::scale_nH,scale_T2,scale_l,scale_d,scale_t,scale_v,scale_m
-  real(dp)::prefact,onethird,ZZ1,ZZ2,r_lso,epsilon_r
+  real(dp)::epsilon_r
   integer,external::sub2_sink_role
-  real(dp),external::sub2_grid_mdot
+  real(dp),external::sub2_grid_mdot,sub2_eps_spin
 
   if(.not.sub2_on .or. .not.sub2_smbh)return
   if(ilevel/=nlevelmax .or. nsink==0)return
-
-  call units(scale_l,scale_t,scale_d,scale_v,scale_nH,scale_T2)
-  scale_m=scale_d*scale_l**3d0
-  prefact=4d0*acos(-1d0)*6.67d-8*scale_m*1.66d-24/(6.652d-25*3d10)/(scale_m/scale_t)
-  onethird=1d0/3d0
 
   any_sub2=.false.
   do isink=1,nsink
      if(sub2_sink_role(isink)/=1)cycle
      any_sub2=.true.
-     if(spin_bh)then
-        ZZ1=1d0+(1d0-spinmag(isink)**2)**onethird*((1d0+spinmag(isink))**onethird &
-             & +(1d0-spinmag(isink))**onethird)
-        ZZ2=SQRT(3d0*spinmag(isink)**2+ZZ1**2)
-        if(spinmag(isink).ge.0d0)then
-           r_lso=3d0+ZZ2-SQRT((3d0-ZZ1)*(3d0+ZZ1+2d0*ZZ2))
-        else
-           r_lso=3d0+ZZ2+SQRT((3d0-ZZ1)*(3d0+ZZ1+2d0*ZZ2))
-        endif
-        epsilon_r=1d0-sqrt(1d0-2d0/(3d0*r_lso))
-     else
-        epsilon_r=0.1d0
-     endif
-     dMEdoverdt(isink)=prefact*msink(isink)/epsilon_r
+     ! radiative efficiency as grow_bondi (thin disc of spin a), Eddington rate
+     epsilon_r=0.1d0
+     if(spin_bh)epsilon_r=sub2_eps_spin(spinmag(isink))
+     dMEdoverdt(isink)=sub2_ramparam%eddpref*msink(isink)/epsilon_r
      dMBHoverdt(isink)=sub2_grid_mdot(isink)
      dMEd_coarse(isink)=dMEd_coarse(isink)+dMEdoverdt(isink)*dtnew(ilevel)
   end do
@@ -300,11 +262,10 @@ end subroutine sub2_grow
 !################################################################
 !################################################################
 subroutine sub2_sync_flag
-  use amr_commons
-  use hydro_commons
-  use pm_commons, only: nsink
-  use sub2_commons, only: sub2_on, sub2_active, sub2_synfs, sub2_syna, sub2_syno, sub2_npair, &
-       & sub2_nrslot, sub2_nrgrid, sub2_rcell, sub2_rgrid, sub2_rflux
+  use amr_commons, only: dp, nvector, nlevelmax, boxlen, cpu_map, myid, ncoarse, ngridmax
+  use hydro_commons, only: nvar
+  use sub2_commons, only: sub2_on, sub2_active, sub2_syna, sub2_syno, sub2_npair, sub2_synn, sub2_synhas, &
+       & sub2_nrslot, sub2_nrgrid, sub2_rcell, sub2_rgrid, sub2_rflux, sub2_info
   implicit none
   !------------------------------------------------------------------------
   ! SUB2, active mode, before godunov_fine (amr_step, nlevelmax): the cells
@@ -312,25 +273,22 @@ subroutine sub2_sync_flag
   ! SUB2 faces) that this rank owns get a slot; godfine1 stores their face fluxes in
   ! sub2_rflux. sub2_rgrid lists their grids, sorted, for the look-up in godfine1.
   !------------------------------------------------------------------------
-  integer::isink,k,p,d,r1,r2,r3,side,ic,ind,igrid,s,nmax,i,j,tmp
-  integer,external::sub2_sync_entry
+  integer::k,p,d,side,ind,igrid,s,nmax,i,j,tmp
   integer,dimension(1:3)::rl,rr
   integer,dimension(:),allocatable::cells
   integer,dimension(1:nvector)::ci,cl
   real(dp),dimension(1:nvector,1:3)::xpos
-  real(dp)::scale,dxm
+  real(dp)::dxm
 
   sub2_nrslot=0
   sub2_nrgrid=0
   if(.not.sub2_on .or. .not.sub2_active)return
-  if(nsink==0)return
-  scale=boxlen/dble(icoarse_max-icoarse_min+1)
-  dxm=scale*0.5d0**nlevelmax
-  nmax=2*sub2_npair*nsink
+  if(sub2_synn==0)return
+  dxm=sub2_info%boxlen                    ! finest RAMSES cell (= the box of a grid)
+  nmax=2*sub2_npair*sub2_synn
   allocate(cells(1:nmax))
-  do isink=1,nsink
-     k=sub2_sync_entry(isink)
-     if(k<=0)cycle
+  do k=1,sub2_synn
+     if(.not.sub2_synhas(k))cycle
      do p=1,sub2_npair
         if(sub2_syna(p,k)<=0d0)cycle
         call pair_cells(p,rl,rr,d)
@@ -403,33 +361,24 @@ integer function sub2_sync_entry(isink)
   use pm_commons, only: idsink
   use sub2_commons, only: sub2_synn, sub2_synid, sub2_synhas
   implicit none
-  integer::isink,k
-  ! SUB2: entry of RAMSES sink isink in the transport exchange list (0: none)
-  sub2_sync_entry=0
-  k=isink
-  if(k<=sub2_synn)then
-     if(sub2_synid(k)==idsink(isink))then
-        if(sub2_synhas(k))sub2_sync_entry=k
-        return
-     end if
+  integer,intent(in)::isink
+  integer,external::sub2_find_id
+  ! SUB2: entry of RAMSES sink isink in the transport exchange list (0: none or no grid)
+  sub2_sync_entry=sub2_find_id(idsink(isink),sub2_synid,sub2_synn,isink)
+  if(sub2_sync_entry>0)then
+     if(.not.sub2_synhas(sub2_sync_entry))sub2_sync_entry=0
   end if
-  do k=1,sub2_synn
-     if(sub2_synid(k)==idsink(isink))then
-        if(sub2_synhas(k))sub2_sync_entry=k
-        return
-     end if
-  end do
 end function sub2_sync_entry
 !################################################################
 !################################################################
 !################################################################
 !################################################################
 subroutine sub2_sync_cells
-  use amr_commons
-  use hydro_commons
-  use pm_commons, only: nsink, idsink
+  use amr_commons, only: dp, nvector, ndim, nlevelmax, boxlen, cpu_map, myid, nstep, t
+  use hydro_commons, only: nvar, uold, smallr
   use mpi_mod
   use sub2_commons, only: sub2_on, sub2_active, sub2_synfs, sub2_syna, sub2_syno, sub2_npair, &
+       & sub2_synn, sub2_synid, sub2_synhas, sub2_info, sub2_ramparam, &
        & sub2_nrslot, sub2_rcell, sub2_rflux, sub2_npend, sub2_pendi, sub2_pendu, &
        & sub2_restrict_on=>sub2_restrict, sub2_synst
   implicit none
@@ -467,7 +416,7 @@ subroutine sub2_sync_cells
   ! e_l, e_u the internal energy per mass of the lower and upper cell).
   ! Hydro solver only (no NENER).
   !------------------------------------------------------------------------
-  integer::isink,k,p,d,s,sl,su,side,ivar,n
+  integer::k,p,d,s,sl,su,side,ivar,n,nsyn
   real(dp),dimension(:,:,:),allocatable::dgp
   integer,dimension(:,:),allocatable::qsrc
   real(dp),dimension(:,:),allocatable::dgq
@@ -482,12 +431,11 @@ subroutine sub2_sync_cells
   real(dp),dimension(1:nvar)::tq
   real(dp)::rem,mpend,ecre
   logical::own
-  integer,external::sub2_sync_entry
   integer,dimension(1:3)::rl,rr
   integer,dimension(1:nvector)::ci,cl
   integer::cil,ciu,clu
   real(dp),dimension(1:nvector,1:3)::xpos
-  real(dp)::scale,dxm,vol,a
+  real(dp)::dxm,vol,a
   real(dp),dimension(1:nvar)::fr,dd
   real(dp),dimension(:,:,:),allocatable::buf
   logical::lown,uown
@@ -497,18 +445,17 @@ subroutine sub2_sync_cells
 #endif
 
   if(.not.sub2_on .or. .not.sub2_active)return
-  if(nsink==0)return
-  scale=boxlen/dble(icoarse_max-icoarse_min+1)
-  dxm=scale*0.5d0**nlevelmax
+  nsyn=sub2_synn
+  if(nsyn==0)return
+  dxm=sub2_info%boxlen                    ! finest RAMSES cell (= the box of a grid)
   vol=dxm**ndim
 
   ! 1. corrections on the owner of the lower cell (or of the upper one)
-  allocate(buf(1:nvar,1:sub2_npair,1:nsink),dgp(1:2,1:sub2_npair,1:nsink))
+  allocate(buf(1:nvar,1:sub2_npair,1:nsyn),dgp(1:2,1:sub2_npair,1:nsyn))
   buf=0d0
   dgp=0d0
-  do isink=1,nsink
-     k=sub2_sync_entry(isink)
-     if(k<=0)cycle
+  do k=1,nsyn
+     if(.not.sub2_synhas(k))cycle
      do p=1,sub2_npair
         a=sub2_syna(p,k)
         if(a<=0d0)cycle
@@ -520,7 +467,7 @@ subroutine sub2_sync_cells
         ! virtual cell here): otherwise the pair is skipped (with sink_refine it is not)
         if(.not.(lown .and. sl>0))cycle
         if(clu/=nlevelmax)then
-           write(*,'(a,i8,a,i4)')' SUBSUB sub2_sync_cells: sink',idsink(isink), &
+           write(*,'(a,i8,a,i4)')' SUBSUB sub2_sync_cells: sink',sub2_synid(k), &
                 & ' pair skipped, upper cell at level',clu
            cycle
         end if
@@ -538,14 +485,14 @@ subroutine sub2_sync_cells
               dd(ivar)=sub2_synfs(1,p,k)*uold(n,ivar)/max(uold(n,1),smallr)-a*fr(ivar)
            end do
         end if
-        buf(1:nvar,p,isink)=dd
-        dgp(1,p,isink)=sub2_synfs(1,p,k)
-        dgp(2,p,isink)=a*fr(1)
+        buf(1:nvar,p,k)=dd
+        dgp(1,p,k)=sub2_synfs(1,p,k)
+        dgp(2,p,k)=a*fr(1)
      end do
   end do
 #ifndef WITHOUTMPI
-  allocate(buf_all(1:nvar,1:sub2_npair,1:nsink))
-  call MPI_ALLREDUCE(buf,buf_all,nvar*sub2_npair*nsink,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+  allocate(buf_all(1:nvar,1:sub2_npair,1:nsyn))
+  call MPI_ALLREDUCE(buf,buf_all,nvar*sub2_npair*nsyn,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
   buf=buf_all
   deallocate(buf_all)
 #endif
@@ -560,25 +507,24 @@ subroutine sub2_sync_cells
         sub2_npend=0
      end if
   end if
-  ntmax=nsink*sub2_npair+sub2_npend
+  ntmax=nsyn*sub2_npair+sub2_npend
   allocate(ti(1:4,1:max(ntmax,1)),tu(1:nvar,1:max(ntmax,1)))
   allocate(qsrc(1:2,1:max(ntmax,1)),dgq(1:8,1:max(ntmax,1)))
   qsrc=0
   dgq=0d0
   nt=0
-  do isink=1,nsink
-     k=sub2_sync_entry(isink)
-     if(k<=0)cycle
+  do k=1,nsyn
+     if(.not.sub2_synhas(k))cycle
      do p=1,sub2_npair
         if(sub2_syna(p,k)<=0d0)cycle
-        if(all(buf(1:nvar,p,isink)==0d0))cycle
+        if(all(buf(1:nvar,p,k)==0d0))cycle
         call pair_cells(p,rl,rr,d)
         nt=nt+1
         ti(1:3,nt)=modulo(sub2_syno(1:3,k)+rl,nlat)
         ti(4,nt)=d
-        tu(1:nvar,nt)=buf(1:nvar,p,isink)
+        tu(1:nvar,nt)=buf(1:nvar,p,k)
         qsrc(1,nt)=p
-        qsrc(2,nt)=isink
+        qsrc(2,nt)=k
         dgq(8,nt)=sub2_syna(p,k)
      end do
   end do
@@ -661,8 +607,8 @@ subroutine sub2_sync_cells
   if(nt>0)then
      if(any(g(1:nt)<1d0))then
 #ifndef WITHOUTMPI
-        allocate(buf_all(1:2,1:sub2_npair,1:nsink))
-        call MPI_ALLREDUCE(dgp,buf_all,2*sub2_npair*nsink,MPI_DOUBLE_PRECISION,MPI_SUM, &
+        allocate(buf_all(1:2,1:sub2_npair,1:nsyn))
+        call MPI_ALLREDUCE(dgp,buf_all,2*sub2_npair*nsyn,MPI_DOUBLE_PRECISION,MPI_SUM, &
              & MPI_COMM_WORLD,info)
         dgp=buf_all
         deallocate(buf_all)
@@ -725,12 +671,11 @@ contains
   !! (covered part sub2_synst(6,b,k) > 0 of the RAMSES cells b of the grids)
   logical function covered(r)
     integer,dimension(1:3),intent(in)::r
-    integer::is,kk,bb,dd
+    integer::kk,bb,dd
     integer,dimension(1:3)::rb
     covered=.false.
-    do is=1,nsink
-       kk=sub2_sync_entry(is)
-       if(kk<=0)cycle
+    do kk=1,nsyn
+       if(.not.sub2_synhas(kk))cycle
        do bb=1,8
           if(sub2_synst(6,bb,kk)<=0d0)cycle
           do dd=1,3
@@ -796,7 +741,7 @@ contains
     ekin=0.5d0*sum(uold(ic,2:ndim+1)**2)/dens
     etot=uold(ic,ndim+2)
     eint=etot-ekin
-    emin=dens*smallc**2/gamma/(gamma-1d0)
+    emin=dens*sub2_ramparam%efloor
     if(eint<emin)then
        nfl=nfl+1
        if(etot>emin)then
@@ -814,12 +759,14 @@ end subroutine sub2_sync_cells
 !################################################################
 !################################################################
 subroutine sub2_sink_update
-  use amr_commons
-  use pm_commons
-  use hydro_commons
+  use amr_commons, only: dp, ndim, levelmin, nlevelmax, ncpu, myid, active, reception, numbl, &
+       & simple_boundary, fix_smbh_position
+  use pm_commons, only: nsink, idsink, msink, vsink, dMBH_coarse, dMsmbh, ncloud_sink, &
+       & headp, nextp, numbp, typep, idp, vp, mp, is_cloud
+  use hydro_commons, only: nvar, uold
   use mpi_mod
-  use sub2_commons, only: sub2_on, sub2_acc_mode, sub2_acc_none, sub2_acchas, sub2_nspin, sub2_spinid, sub2_spindm, &
-       & sub2_df_mode, sub2_dfdv
+  use sub2_commons, only: sub2_on, sub2_acc_mode, sub2_acc_none, sub2_accn, sub2_acchas, sub2_nspin, &
+       & sub2_spinid, sub2_spindm, sub2_df_mode, sub2_dfdv
   implicit none
   !------------------------------------------------------------------------
   ! SUB2: accretion of the sinks with a SUB2 grid (sub2_accretion).
@@ -836,8 +783,8 @@ subroutine sub2_sink_update
   ! Also the dynamical friction of SUB2 (sub2_df_hosts, sub2_dfdv) on the hosts: vsink
   ! and the cloud (RAMSES drag_part is not used with SUB2).
   !------------------------------------------------------------------------
-  integer::isink,k,nv,ilevel,icpu,igrid,jgrid,npart1,ipart,jpart,next_part,ivar
-  integer,external::sub2_acc_entry
+  integer::isink,k,nv,nb,ilevel,icpu,igrid,jgrid,npart1,ipart,jpart,next_part,ivar
+  integer,external::sub2_acc_entry,sub2_find_id
   logical::changed,fbon,lacc
 #ifndef WITHOUTMPI
   integer::info
@@ -853,16 +800,19 @@ subroutine sub2_sink_update
   lacc=sub2_acc_mode/=sub2_acc_none
   if(.not.lacc .and. sub2_df_mode==0)return
 
+  ! buf: per entry k of the hand-over list (sub2_accn, the RAMSES sinks of this coarse
+  ! step: k = isink unless the list is older, sub2_acc_entry)
   nv=2+ndim
-  allocate(buf(1:nv*nsink))
+  nb=nv*max(sub2_accn,1)
+  allocate(buf(1:nb))
   buf=0d0
   fbon=.false.
   if(lacc)then
   call accrete_sub2(buf,nv)
   call feedback_sub2(fbon)            ! AGN feedback of the grids added to their cells
 #ifndef WITHOUTMPI
-  allocate(buf_all(1:nv*nsink))
-  call MPI_ALLREDUCE(buf,buf_all,nv*nsink,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+  allocate(buf_all(1:nb))
+  call MPI_ALLREDUCE(buf,buf_all,nb,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
   buf=buf_all
   deallocate(buf_all)
 #endif
@@ -870,8 +820,8 @@ subroutine sub2_sink_update
   ! The cells changed on their owners: update the virtual cells (as after grow_bondi
   ! in amr_step). buf is the same on every rank.
   changed=fbon
-  do isink=1,nsink
-     if(buf(nv*(isink-1)+2)>0d0)changed=.true.
+  do k=1,sub2_accn
+     if(buf(nv*(k-1)+2)>0d0)changed=.true.
   end do
   if(changed .and. ncpu>1)then
      do ivar=1,nvar
@@ -890,20 +840,20 @@ subroutine sub2_sink_update
      if(k<=0)cycle
      if(.not.sub2_acchas(k))cycle
      call sub2_acc_take(k)
-     if(buf(nv*(isink-1)+2)<=0d0)cycle
+     if(buf(nv*(k-1)+2)<=0d0)cycle
      ! black-hole mass gained, for the spin in the next grow_bondi (sub2_spin_mass)
-     call spin_add(idsink(isink),buf(nv*(isink-1)+1))
+     call spin_add(idsink(isink),buf(nv*(k-1)+1))
      vold(1:ndim)=vsink(isink,1:ndim)
      if(.not.fix_smbh_position)then
-        vsink(isink,1:ndim)=(vsink(isink,1:ndim)*msink(isink)+buf(nv*(isink-1)+3:nv*isink)) &
-             & /(msink(isink)+buf(nv*(isink-1)+1))
+        vsink(isink,1:ndim)=(vsink(isink,1:ndim)*msink(isink)+buf(nv*(k-1)+3:nv*k)) &
+             & /(msink(isink)+buf(nv*(k-1)+1))
      endif
-     msink(isink)=msink(isink)+buf(nv*(isink-1)+1)
-     dMBH_coarse(isink)=dMBH_coarse(isink)+buf(nv*(isink-1)+2)
-     dMsmbh(isink)=dMsmbh(isink)+buf(nv*(isink-1)+1)
+     msink(isink)=msink(isink)+buf(nv*(k-1)+1)
+     dMBH_coarse(isink)=dMBH_coarse(isink)+buf(nv*(k-1)+2)
+     dMsmbh(isink)=dMsmbh(isink)+buf(nv*(k-1)+1)
      dv(isink,1:ndim)=vsink(isink,1:ndim)-vold(1:ndim)
      call sub2_sat_dv(isink,dv(isink,1:ndim))    ! nbody satellite: its SUB2 orbit too
-     dmc(isink)=buf(nv*(isink-1)+1)/dble(ncloud_sink)
+     dmc(isink)=buf(nv*(k-1)+1)/dble(ncloud_sink)
   end do
   ! dynamical friction (SUB2) of the last fine step
   if(sub2_df_mode/=0)then
@@ -952,12 +902,11 @@ contains
     integer,intent(in)::id
     real(dp),intent(in)::dm
     integer::i
-    do i=1,sub2_nspin
-       if(sub2_spinid(i)==id)then
-          sub2_spindm(i)=sub2_spindm(i)+dm
-          return
-       end if
-    end do
+    i=sub2_find_id(id,sub2_spinid,sub2_nspin,1)
+    if(i>0)then
+       sub2_spindm(i)=sub2_spindm(i)+dm
+       return
+    end if
     if(sub2_nspin>=size(sub2_spinid))return
     sub2_nspin=sub2_nspin+1
     sub2_spinid(sub2_nspin)=id
@@ -969,13 +918,13 @@ end subroutine sub2_sink_update
 !################################################################
 !################################################################
 subroutine accrete_sub2(buf,nv)
-  use amr_commons
-  use pm_commons
-  use hydro_commons
-  use sub2_commons, only: sub2_acchas, sub2_accdmb, sub2_accxb, sub2_accdpb, sub2_agn, sub2_ramparam
+  use amr_commons, only: dp, nvector, ndim, nlevelmax, cpu_map, myid
+  use hydro_commons, only: nvar, uold, unew
+  use sub2_commons, only: sub2_accn, sub2_accid, sub2_acchas, sub2_accdmb, sub2_accxb, sub2_accdpb, &
+       & sub2_agn, sub2_ramparam, sub2_sinkarray
   implicit none
   integer::nv
-  real(dp),dimension(1:nv*nsink)::buf
+  real(dp),dimension(1:nv*sub2_accn)::buf
   !------------------------------------------------------------------------
   ! SUB2, called by sub2_sink_update: the grid of a sink has removed gas
   ! from its cells; sub2_acc_handover split that mass dM_b and its momentum p_b (the
@@ -985,55 +934,43 @@ subroutine accrete_sub2(buf,nv)
   ! concentrations kept (the energy the accreted gas has in the grid includes what it
   ! gained in the sink potential, which the RAMSES cell holds as potential energy;
   ! internal energy floor), at most half of a cell's mass (message otherwise; p_b
-  ! scaled alike), and adds per sink to buf: (1-epsilon_r) dM, dM, (1-epsilon_r) p_b.
+  ! scaled alike), and adds per entry k of the hand-over list to buf: (1-epsilon_r) dM,
+  ! dM, (1-epsilon_r) p_b. epsilon_r and the Eddington rate from sub2_sinkarray(k)
+  ! (sub2_updatesink: the rule of accrete_bondi, sub2_agn_eps), the MAD floor with the
+  ! rate of the last sub2_grow (mdot_bh).
   ! The cell and the grid lose the same momentum, so the restriction finds them in
   ! agreement. Hydro solver only.
   !------------------------------------------------------------------------
-  integer::isink,k,b,nx_loc,i0
-  integer,external::sub2_acc_entry
+  integer::k,b,i0
   integer,dimension(1:nvector)::ci,cl
   real(dp),dimension(1:nvector,1:3)::xpos
-  real(dp)::scale,vol,d,dm,fac,epsilon_r,dmsink,ekin,emin,dmed
+  real(dp)::vol,d,dm,fac,epsilon_r,dmsink,ekin,dmed
   real(dp),dimension(1:3)::dp_b
 
-  nx_loc=(icoarse_max-icoarse_min+1)
-  scale=boxlen/dble(nx_loc)
-  do isink=1,nsink
-     k=sub2_acc_entry(isink)
-     if(k<=0)cycle
+  do k=1,sub2_accn
      if(.not.sub2_acchas(k))cycle
      if(sum(sub2_accdmb(1:8,k))<=0d0)cycle
      ! radiative efficiency as in accrete_bondi
-     ! (SUB2 sub2_agn_eps, sub2_agn_mad, sub2_agn_xfloor when set)
-     if(sub2_agn%eps>0d0)then
-        epsilon_r=sub2_agn%eps
-        dmed=sub2_ramparam%eddpref*msink(isink)/epsilon_r
-     else
-        if(spin_bh)then
-           epsilon_r=eps_sink(isink)
-        else
-           epsilon_r=0.1d0
-        endif
-        dmed=dMEdoverdt(isink)
-     endif
+     epsilon_r=sub2_sinkarray(k)%eps_r
+     dmed=sub2_sinkarray(k)%mdot_edd
      if(sub2_agn%mad_jet)then
-        if(dMBHoverdt(isink)/dmed.lt.sub2_agn%x_floor)then
-           epsilon_r=epsilon_r*(dMBHoverdt(isink)/(sub2_agn%x_floor*dmed))
+        if(sub2_sinkarray(k)%mdot_bh/dmed.lt.sub2_agn%x_floor)then
+           epsilon_r=epsilon_r*(sub2_sinkarray(k)%mdot_bh/(sub2_agn%x_floor*dmed))
         endif
      endif
-     if(.not.sink_AGN)epsilon_r=0d0
-     i0=nv*(isink-1)
+     if(.not.sub2_ramparam%sink_agn)epsilon_r=0d0
+     i0=nv*(k-1)
      do b=1,8
         dm=sub2_accdmb(b,k)
         if(dm<=0d0)cycle
         xpos(1,1:3)=sub2_accxb(1:3,b,k)
         call get_cell_index(ci,cl,xpos,nlevelmax,1)
         if(cpu_map(ci(1))/=myid)cycle
-        vol=(scale*0.5d0**cl(1))**ndim
+        vol=(sub2_ramparam%scale*0.5d0**cl(1))**ndim
         d=uold(ci(1),1)
         dp_b(1:3)=sub2_accdpb(1:3,b,k)
         if(dm>0.5d0*d*vol)then
-           write(*,'(a,i8,a,es12.4,a,es12.4)')' SUBSUB accrete_sub2: sink',idsink(isink), &
+           write(*,'(a,i8,a,es12.4,a,es12.4)')' SUBSUB accrete_sub2: sink',sub2_accid(k), &
                 & ' takes',dm,' from a cell of mass',d*vol
            dp_b=dp_b*0.5d0*d*vol/dm
            dm=0.5d0*d*vol
@@ -1048,8 +985,7 @@ subroutine accrete_sub2(buf,nv)
         uold(ci(1),2:ndim+1)=uold(ci(1),2:ndim+1)+fac*uold(ci(1),2:ndim+1)/(1d0-fac)-dp_b(1:ndim)/vol
         d=uold(ci(1),1)
         ekin=0.5d0*sum(uold(ci(1),2:ndim+1)**2)/d
-        emin=d*smallc**2/gamma/(gamma-1d0)
-        if(uold(ci(1),ndim+2)-ekin<emin)uold(ci(1),ndim+2)=ekin+emin
+        if(uold(ci(1),ndim+2)-ekin<d*sub2_ramparam%efloor)uold(ci(1),ndim+2)=ekin+d*sub2_ramparam%efloor
         ! called after set_uold (amr_step): unew is copied from uold at the next
         ! set_unew; kept equal
         unew(ci(1),1:nvar)=uold(ci(1),1:nvar)
@@ -1062,10 +998,9 @@ end subroutine accrete_sub2
 !################################################################
 !################################################################
 subroutine feedback_sub2(fbon)
-  use amr_commons
-  use pm_commons
-  use hydro_commons
-  use sub2_commons, only: sub2_fb_on, sub2_acchas, sub2_accfb, sub2_accxb
+  use amr_commons, only: dp, nvector, ndim, nlevelmax, cpu_map, myid
+  use hydro_commons, only: nvar, uold, unew
+  use sub2_commons, only: sub2_fb_on, sub2_accn, sub2_accid, sub2_acchas, sub2_accfb, sub2_accxb, sub2_ramparam
   implicit none
   logical,intent(out)::fbon
   !------------------------------------------------------------------------
@@ -1077,20 +1012,15 @@ subroutine feedback_sub2(fbon)
   ! its mass and its internal energy stays above the floor (messages otherwise).
   ! fbon: some feedback was added (the same on every rank).
   !------------------------------------------------------------------------
-  integer::isink,k,b,nx_loc,ivar
-  integer,external::sub2_acc_entry
+  integer::k,b,ivar
   integer,dimension(1:nvector)::ci,cl
   real(dp),dimension(1:nvector,1:3)::xpos
-  real(dp)::scale,vol,d,fac,ekin,eint
+  real(dp)::vol,d,fac,ekin,eint
   real(dp),dimension(1:5)::du
 
   fbon=.false.
   if(.not.sub2_fb_on)return
-  nx_loc=(icoarse_max-icoarse_min+1)
-  scale=boxlen/dble(nx_loc)
-  do isink=1,nsink
-     k=sub2_acc_entry(isink)
-     if(k<=0)cycle
+  do k=1,sub2_accn
      if(.not.sub2_acchas(k))cycle
      if(all(sub2_accfb(:,:,k)==0d0))cycle
      fbon=.true.
@@ -1100,11 +1030,11 @@ subroutine feedback_sub2(fbon)
         xpos(1,1:3)=sub2_accxb(1:3,b,k)
         call get_cell_index(ci,cl,xpos,nlevelmax,1)
         if(cpu_map(ci(1))/=myid)cycle
-        vol=(scale*0.5d0**cl(1))**ndim
+        vol=(sub2_ramparam%scale*0.5d0**cl(1))**ndim
         d=uold(ci(1),1)
         fac=1d0
         if(d*vol+du(1)<0.5d0*d*vol)then
-           write(*,'(a,i8,a,es12.4,a,es12.4)')' SUBSUB feedback_sub2: sink',idsink(isink), &
+           write(*,'(a,i8,a,es12.4,a,es12.4)')' SUBSUB feedback_sub2: sink',sub2_accid(k), &
                 & ' cell gives',-du(1),' of',d*vol
            fac=0.5d0*d*vol/max(-du(1),tiny(1d0))
         end if
@@ -1117,9 +1047,9 @@ subroutine feedback_sub2(fbon)
         d=uold(ci(1),1)
         ekin=0.5d0*sum(uold(ci(1),2:ndim+1)**2)/d
         eint=uold(ci(1),ndim+2)-ekin
-        if(eint<d*smallc**2/gamma/(gamma-1d0))then
-           write(*,'(a,i8)')' SUBSUB feedback_sub2: internal energy floor, sink',idsink(isink)
-           uold(ci(1),ndim+2)=ekin+d*smallc**2/gamma/(gamma-1d0)
+        if(eint<d*sub2_ramparam%efloor)then
+           write(*,'(a,i8)')' SUBSUB feedback_sub2: internal energy floor, sink',sub2_accid(k)
+           uold(ci(1),ndim+2)=ekin+d*sub2_ramparam%efloor
            unew(ci(1),ndim+2)=uold(ci(1),ndim+2)
         end if
      end do
@@ -1131,11 +1061,10 @@ end subroutine feedback_sub2
 !################################################################
 !################################################################
 subroutine sub2_restrict
-  use amr_commons
-  use hydro_commons
-  use pm_commons, only: nsink, idsink
+  use amr_commons, only: dp, nvector, ndim, nlevelmax, boxlen, cpu_map, myid
+  use hydro_commons, only: uold
   use sub2_commons, only: sub2_on, sub2_active, sub2_restrict_on=>sub2_restrict, sub2_syno, &
-       & sub2_synst, sub2_rsdu
+       & sub2_synst, sub2_rsdu, sub2_synn, sub2_synid, sub2_synhas, sub2_info, sub2_ramparam
   implicit none
   !------------------------------------------------------------------------
   ! SUB2, active mode: restriction (amr_step, nlevelmax, after the second
@@ -1152,26 +1081,24 @@ subroutine sub2_restrict
   ! takes the changes of both from the same state: (1 - f1 - f2) u + f1 g1 + f2 g2
   ! (all changes are computed first, then added).
   !------------------------------------------------------------------------
-  integer::isink,k,b,d,c
-  integer,external::sub2_sync_entry
+  integer::n,k,b,d,c
   integer,dimension(:,:),allocatable::cia
   real(dp),dimension(:,:,:),allocatable::dua
   integer,dimension(1:nvector)::ci,cl
   real(dp),dimension(1:nvector,1:3)::xpos
-  real(dp)::scale,dxm,vol,f,dens,ekin,eint,emin
+  real(dp)::dxm,vol,f,dens,ekin,eint,emin
 
   if(.not.sub2_on .or. .not.sub2_active .or. .not.sub2_restrict_on)return
-  if(nsink==0)return
-  scale=boxlen/dble(icoarse_max-icoarse_min+1)
-  dxm=scale*0.5d0**nlevelmax
+  n=sub2_synn
+  if(n==0)return
+  dxm=sub2_info%boxlen                    ! finest RAMSES cell (= the box of a grid)
   vol=dxm**ndim
-  allocate(cia(1:8,1:nsink),dua(1:ndim+1,1:8,1:nsink))
+  allocate(cia(1:8,1:n),dua(1:ndim+1,1:8,1:n))
   cia=0
   dua=0d0
   ! 1. changes, from the state before the restriction
-  do isink=1,nsink
-     k=sub2_sync_entry(isink)
-     if(k<=0)cycle
+  do k=1,n
+     if(.not.sub2_synhas(k))cycle
      do b=1,8
         f=sub2_synst(6,b,k)
         if(f<=0d0 .or. sub2_synst(1,b,k)<=0d0)cycle
@@ -1181,33 +1108,33 @@ subroutine sub2_restrict
         xpos(1,1:3)=modulo(xpos(1,1:3),boxlen)
         call get_cell_index(ci,cl,xpos,nlevelmax,1)
         if(cpu_map(ci(1))/=myid .or. cl(1)/=nlevelmax)cycle
-        cia(b,isink)=ci(1)
+        cia(b,k)=ci(1)
         dens=uold(ci(1),1)
-        dua(1:ndim,b,isink)=f*(dens*sub2_synst(2:ndim+1,b,k)/sub2_synst(1,b,k)-uold(ci(1),2:ndim+1))
-        dua(ndim+1,b,isink)=f*(dens*sub2_synst(5,b,k)/sub2_synst(1,b,k)-uold(ci(1),ndim+2))
+        dua(1:ndim,b,k)=f*(dens*sub2_synst(2:ndim+1,b,k)/sub2_synst(1,b,k)-uold(ci(1),2:ndim+1))
+        dua(ndim+1,b,k)=f*(dens*sub2_synst(5,b,k)/sub2_synst(1,b,k)-uold(ci(1),ndim+2))
      end do
   end do
   ! 2. add them
-  do isink=1,nsink
+  do k=1,n
      do b=1,8
-        c=cia(b,isink)
+        c=cia(b,k)
         if(c==0)cycle
-        uold(c,2:ndim+2)=uold(c,2:ndim+2)+dua(:,b,isink)
-        sub2_rsdu(1:ndim)=sub2_rsdu(1:ndim)+dua(1:ndim,b,isink)*vol
-        sub2_rsdu(4)=sub2_rsdu(4)+dua(ndim+1,b,isink)*vol
+        uold(c,2:ndim+2)=uold(c,2:ndim+2)+dua(:,b,k)
+        sub2_rsdu(1:ndim)=sub2_rsdu(1:ndim)+dua(1:ndim,b,k)*vol
+        sub2_rsdu(4)=sub2_rsdu(4)+dua(ndim+1,b,k)*vol
      end do
   end do
   ! 3. internal energy floor
-  do isink=1,nsink
+  do k=1,n
      do b=1,8
-        c=cia(b,isink)
+        c=cia(b,k)
         if(c==0)cycle
         dens=uold(c,1)
         ekin=0.5d0*sum(uold(c,2:ndim+1)**2)/dens
         eint=uold(c,ndim+2)-ekin
-        emin=dens*smallc**2/gamma/(gamma-1d0)
+        emin=dens*sub2_ramparam%efloor
         if(eint<emin)then
-           write(*,'(a,i8)')' SUBSUB sub2_restrict: internal energy floor, sink',idsink(isink)
+           write(*,'(a,i8)')' SUBSUB sub2_restrict: internal energy floor, sink',sub2_synid(k)
            sub2_rsdu(4)=sub2_rsdu(4)+(ekin+emin-uold(c,ndim+2))*vol
            uold(c,ndim+2)=ekin+emin
         end if
@@ -1220,11 +1147,11 @@ end subroutine sub2_restrict
 !################################################################
 !################################################################
 subroutine sub2_src(imark)
-  use amr_commons
-  use hydro_commons
+  use amr_commons, only: dp, nvector, ndim, nlevelmax, boxlen, cpu_map, myid
+  use hydro_commons, only: uold, unew
   use mpi_mod
   use sub2_commons, only: sub2_on, sub2_active, sub2_restrict_on=>sub2_restrict, sub2_synn, &
-       & sub2_synhas, sub2_syno, sub2_synst, sub2_srcmk, sub2_srcdu, sub2_srcon
+       & sub2_synhas, sub2_syno, sub2_synst, sub2_srcmk, sub2_srcdu, sub2_srcon, sub2_info
   implicit none
   integer,intent(in)::imark
   !------------------------------------------------------------------------
@@ -1261,7 +1188,7 @@ subroutine sub2_src(imark)
      sub2_srcon=.false.
      return
   end if
-  dxm=boxlen/dble(icoarse_max-icoarse_min+1)*0.5d0**nlevelmax
+  dxm=sub2_info%boxlen                    ! finest RAMSES cell (= the box of a grid)
   vol=dxm**ndim
   do k=1,n
      if(.not.sub2_synhas(k))cycle

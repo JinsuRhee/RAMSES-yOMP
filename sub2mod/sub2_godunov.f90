@@ -87,7 +87,7 @@ subroutine sub2_godunov(sind, dt)
     gam    = sub2_ramparam%gamma
     gm1    = gam - 1.0D0
     smallr = sub2_ramparam%smallr
-    smallp = sub2_ramparam%smallc**2/gam
+    smallp = sub2_ramparam%smallp
     dx     = sub2_info%dx
     str    = (/1, sub2_mg(0)%sy, sub2_mg(0)%sz/)
     c      = 0.5D0*dt/dx

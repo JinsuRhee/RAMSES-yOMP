@@ -177,6 +177,8 @@ module sub2_commons
         real(sub2_dp) :: gamma                  !! RAMSES gamma (adiabatic index)
         real(sub2_dp) :: smallr                 !! RAMSES smallr (density floor)
         real(sub2_dp) :: smallc                 !! RAMSES smallc (sound speed floor)
+        real(sub2_dp) :: smallp                 !! pressure floor per density, smallc^2/gamma (p >= rho smallp)
+        real(sub2_dp) :: efloor                 !! internal energy floor per density, smallp/(gamma-1)
         logical :: sink
         integer :: myid
         character(len=80) :: namelist_file
@@ -196,7 +198,7 @@ module sub2_commons
                                                 !! particle deposits the whole sink mass (CIC at the sink),
                                                 !! the others none (pm/rho_fine.f90)
         !! AGN feedback (RAMSES AGN_feedback parameters, sub2_feedback)
-        logical :: sink_agn, spin_bh, mad_jet
+        logical :: sink_agn, mad_jet
         real(sub2_dp) :: eagn_t, eagn_k, x_floor, tagn, t2max, f_ek, mload, jetfrac
         real(sub2_dp) :: scale_t2               !! (gamma-1) e scale_t2 = T/mu [K]
         real(sub2_dp) :: clight                 !! speed of light (code unit)
@@ -321,6 +323,7 @@ module sub2_commons
         real(sub2_dp), dimension(1:3) :: sink_vel             !! sink velocity (code unit), frame of the sub2 grid
         real(sub2_dp) :: mdot_max                             !! accretion limit from RAMSES (< 0: none), see acc_mdotmax
         real(sub2_dp) :: mdot_edd                             !! Eddington rate (RAMSES dMEdoverdt, 0: unknown)
+        real(sub2_dp) :: mdot_bh                              !! rate of the last sub2_grow (RAMSES dMBHoverdt; MAD floor)
         real(sub2_dp) :: eps_r                                !! radiative efficiency (eps_sink with spin_bh, else 0.1)
         real(sub2_dp) :: spinmag                              !! spin parameter (mad_jet)
         real(sub2_dp), dimension(1:3) :: jaxis                !! jet axis: bhspin (spin_bh) or jsink

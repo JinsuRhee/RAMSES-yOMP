@@ -56,13 +56,7 @@ subroutine sub2_acc_handover()
     allocate(buf(1:nv*n))
     buf = 0.0D0
     do i=1, sub2_info%indend
-        k = sub2_array(i)%sink_ind
-        if(k >= 1 .and. k <= n) then
-            if(sub2_sinkarray(k)%sink_id /= sub2_array(i)%sink_id) k = 0
-        else
-            k = 0
-        end if
-        if(k == 0) k = sub2_sink_entry(i)
+        k = sub2_sink_entry(i)
         if(k == 0) cycle
         buf(nv*(k-1)+1)  = 1.0D0
         buf(nv*(k-1)+2)  = sub2_array(i)%acc_dmstep
@@ -227,20 +221,13 @@ integer function sub2_sink_entry(i)
     implicit none
 
     integer, intent(in) :: i
-    integer :: k, n
+    integer, external :: sub2_sink_index
 
-    n = sub2_ramparam%nsink
-    k = sub2_array(i)%sink_ind
-    if(k >= 1 .and. k <= n) then
-        if(sub2_sinkarray(k)%sink_id == sub2_array(i)%sink_id) then
-            sub2_sink_entry = k
-            return
-        end if
+    sub2_sink_entry = sub2_array(i)%sink_ind
+    if(sub2_sink_entry >= 1 .and. sub2_sink_entry <= sub2_ramparam%nsink) then
+        if(sub2_sinkarray(sub2_sink_entry)%sink_id == sub2_array(i)%sink_id) return
     end if
-    do k=n, 1, -1
-        if(sub2_sinkarray(k)%sink_id == sub2_array(i)%sink_id) exit
-    end do
-    sub2_sink_entry = k
+    sub2_sink_entry = sub2_sink_index(sub2_array(i)%sink_id)
 
 end function sub2_sink_entry
 !################################################################
@@ -525,7 +512,7 @@ subroutine sub2_src_apply(i)
     dx  = sub2_info%dx
     vol = dx**3
     gam = sub2_ramparam%gamma
-    smallp = sub2_ramparam%smallc**2/gam
+    smallp = sub2_ramparam%smallp
     xs = sub2_sinkarray(g%sink_ind)%sink_pos
     vf = g%vframe
     o  = sub2_syno(:,k)

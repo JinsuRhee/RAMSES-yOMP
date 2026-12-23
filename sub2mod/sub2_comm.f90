@@ -4,8 +4,13 @@
 !################################################################
 !! Inherit parameters from RAMSES
 subroutine sub2_init_inherit()
-    use amr_commons
-    use pm_commons
+    use amr_commons, only: bondi, boxlen, cooling, delayed_cooling, drag_part, dust, dust_chem, dust_cooling, &
+         & dust_dest_within_cool, eagn_k, eagn_t, f_ekagn, force_accretion, icoarse_max, icoarse_min, &
+         & iogroupsizerep, isothermal, jetfrac, levelmin, m_refine, mad_jet, maximum_accretion, mloadagn, &
+         & myid, namelist_file, ncpu, neq_chem, nlevelmax, nlevelsheld, no_accretion, nrestart, nvector, &
+         & point_mass_sink, random_jet, rmerge, sink, sink_agn, sink_refine, spin_bh, tagn, vrel_merge, &
+         & x_floor
+    use pm_commons, only: ir_cloud, nsinkmax
     use hydro_commons, only: gamma, smallr, smallc
     use poisson_commons, only: gravity_type, gravity_params
 #ifdef RT
@@ -33,7 +38,6 @@ subroutine sub2_init_inherit()
     sub2_ramparam%force_accretion   = force_accretion
     !! AGN feedback of RAMSES (sub2_feedback replaces AGN_blast for the sinks with a grid)
     sub2_ramparam%sink_agn = sink_AGN
-    sub2_ramparam%spin_bh  = spin_bh
     sub2_ramparam%mad_jet  = mad_jet
     sub2_ramparam%eagn_t   = eAGN_T
     sub2_ramparam%eagn_k   = eAGN_K
@@ -69,6 +73,8 @@ subroutine sub2_init_inherit()
     sub2_ramparam%gamma = gamma
     sub2_ramparam%smallr = smallr
     sub2_ramparam%smallc = smallc
+    sub2_ramparam%smallp = smallc**2/gamma
+    sub2_ramparam%efloor = sub2_ramparam%smallp/(gamma - 1.0D0)
 
     !! Radiative cooling: the grids cool with the RAMSES routine (sub2_cool_cells),
     !! standard path only (tables, polytropic floor, self-shielding, UV background)
@@ -148,7 +154,8 @@ end subroutine sub2_updateunits
 !!   index i of sub2_sinkarray is the same sink at every fine step.
 subroutine sub2_updatesink
     use amr_commons, only: ndim, eddington_limit, spin_bh
-    use pm_commons
+    use pm_commons, only: bhspin, dmbhoverdt, dmedoverdt, eps_sink, esave, idsink, jsink, msink, nsink, &
+         & spinmag, vsink, xsink
     use sub2_commons
     implicit none
     
@@ -173,6 +180,8 @@ subroutine sub2_updatesink
             !! AGN feedback: Eddington rate, radiative efficiency, spin, jet axis (as AGN_blast)
             sub2_sinkarray(i)%mdot_edd = 0.0D0
             if(allocated(dMEdoverdt)) sub2_sinkarray(i)%mdot_edd = dMEdoverdt(i)
+            sub2_sinkarray(i)%mdot_bh = 0.0D0
+            if(allocated(dMBHoverdt)) sub2_sinkarray(i)%mdot_bh = dMBHoverdt(i)
             sub2_sinkarray(i)%eps_r = 0.1D0
             if(spin_bh .and. allocated(eps_sink)) sub2_sinkarray(i)%eps_r = eps_sink(i)
             !! sub2_agn_eps: own radiative efficiency, and the Eddington rate with it
@@ -237,9 +246,10 @@ end subroutine sub2_setsink
 !!   COLLECTIVE: every rank must call it with the same isflag.
 !!   Called only for new sinks at a coarse step -> a few values, once.
 subroutine sub2_get_hostcell(isflag, n)
-    use amr_commons
-    use pm_commons
-    use hydro_commons
+    use amr_commons, only: boxlen, dp, icoarse_max, icoarse_min, jcoarse_min, kcoarse_min, myid, ncoarse, &
+         & ndim, ngridmax, nvector, nx, ny, nz, son, xg
+    use pm_commons, only: xsink
+    use hydro_commons, only: uold
     use sub2_commons
 #ifndef WITHOUTMPI
     use mpi_mod
@@ -371,9 +381,10 @@ end subroutine sub2_get_hostcell
 !!   Two extraction passes (count, fill), each OpenMP-parallel over sinks.
 !!   ndim = 3 only (RAMSES side).
 subroutine sub2_get_bccells()
-    use amr_commons
-    use pm_commons
-    use hydro_commons
+    use amr_commons, only: boxlen, cpu_map, dp, icoarse_max, icoarse_min, jcoarse_min, kcoarse_min, metal, &
+         & myid, ncoarse, ncpu, ndim, ngridmax, nlevelmax, nx, ny, nz, son, xg, z_ave
+    use pm_commons, only: nsink, xsink
+    use hydro_commons, only: imetal, smallr, uold
     use poisson_commons, only: phi, f
     use sub2_commons
 #ifndef WITHOUTMPI
@@ -831,7 +842,8 @@ end subroutine sub2_log_write
 !!   zsol       : metallicity (solar units)
 !! nc <= nvector. Thread safe (called in an OpenMP loop, as coolfine1).
 subroutine sub2_cool_cells(nc, rho, eint, zsol, dt)
-    use amr_commons
+    use amr_commons, only: aexp, boxlen, cosmo, del_star, dp, g_star, h0, jeans_ncells, n_star, nchem, ndust, &
+         & nlevelmax, nlevelsheld, nvector, omega_b, self_shielding, t2_star, t2max
     use hydro_commons, only: gamma, smallr
     use cooling_module, only: solve_cooling, X, mH, rhoc, T2_min_fix
     implicit none
@@ -915,7 +927,7 @@ end subroutine sub2_cool_cells
 !! the cell in between (sources, sub2_src) appears for that step. Without RAMSES
 !! Poisson (rho not allocated) or a cell not at nlevelmax: 0.
 subroutine sub2_get_pdens()
-    use amr_commons
+    use amr_commons, only: boxlen, cpu_map, dp, myid, nlevelmax, nvector
     use hydro_commons, only: uold
     use pm_commons, only: nsink, xsink
     use poisson_commons, only: rho
@@ -997,7 +1009,7 @@ end subroutine sub2_get_pdens
 !! The cells live on the rank of their domain: each rank adds its own, one
 !! MPI_ALLREDUCE. COLLECTIVE (sub2_nbody_step). 0 without gravity.
 subroutine sub2_get_fsat(n, x, fs)
-    use amr_commons
+    use amr_commons, only: boxlen, cpu_map, dp, myid, ndim, nlevelmax, nvector
     use poisson_commons, only: f
     use sub2_commons
 #ifndef WITHOUTMPI
@@ -1050,7 +1062,7 @@ end subroutine sub2_get_fsat
 !! friction of the satellites outside the host box, sub2_df_gas). The cell lives on the
 !! rank of its domain: that rank fills, one MPI_ALLREDUCE. COLLECTIVE (sub2_nbody_step).
 subroutine sub2_get_gsat(n, x, g)
-    use amr_commons
+    use amr_commons, only: boxlen, cpu_map, dp, myid, ndim, nlevelmax, nvector
     use hydro_commons, only: uold
     use sub2_commons
 #ifndef WITHOUTMPI
@@ -1108,8 +1120,9 @@ end subroutine sub2_updatetime
 !! (edges sub2_dfr); sub2_dfp(j,:,i): cumulative within edge j of sink index i: number,
 !! mass, mass*v (3), mass*v^2. Particles inside the first edge go to bin 1.
 subroutine sub2_df_measure()
-    use amr_commons
-    use pm_commons
+    use amr_commons, only: active, boxlen, dp, levelmin, myid, nlevelmax, numbl
+    use pm_commons, only: headp, idsink, is_dm, is_star, mp, nextp, nsink, nsinkmax, numbp, typep, vp, xp, &
+         & xsink
     use sub2_commons
 #ifndef WITHOUTMPI
     use mpi_mod

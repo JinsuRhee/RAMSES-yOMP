@@ -303,7 +303,7 @@ subroutine sub2_courant(sind, dt_cfl)
     gam    = sub2_ramparam%gamma
     cfl    = sub2_courant_factor
     smallr = sub2_ramparam%smallr
-    smallp = sub2_ramparam%smallc**2/gam
+    smallp = sub2_ramparam%smallp
     ndimr  = dble(sub2_ndim)
     str    = (/1, sub2_mg(0)%sy, sub2_mg(0)%sz/)
     ie     = sub2_ndim + 2
@@ -414,7 +414,7 @@ contains
             ekin = ekin + v*v
             vsum = vsum + abs(v)
         end do
-        p      = max((gam - 1.0D0)*(hh(sub2_ndim+2) - 0.5D0*rho*ekin), rho*sub2_ramparam%smallc**2/gam)
+        p      = max((gam - 1.0D0)*(hh(sub2_ndim+2) - 0.5D0*rho*ekin), rho*sub2_ramparam%smallp)
         wspeed = dble(sub2_ndim)*sqrt(gam*p*irho) + vsum
     end function wspeed
 end subroutine sub2_courant_ghost
@@ -646,7 +646,7 @@ subroutine sub2_accrete(sind, dt)
     gm     = sub2_ramparam%factG*g%sink_mass
     gam    = sub2_ramparam%gamma
     smallr = sub2_ramparam%smallr
-    smallp = sub2_ramparam%smallc**2/gam
+    smallp = sub2_ramparam%smallp
     vol    = sub2_info%dx**3
     rkmax2 = (0.5D0*sub2_acc_rcells*sub2_info%dx)**2
     r2k    = g%acc_r2k
@@ -858,7 +858,7 @@ subroutine sub2_accrete_auto(sind, dt)
     gm     = sub2_ramparam%factG*g%sink_mass
     gam    = sub2_ramparam%gamma
     smallr = sub2_ramparam%smallr
-    smallp = sub2_ramparam%smallc**2/gam
+    smallp = sub2_ramparam%smallp
     dx     = sub2_info%dx
     vol    = dx**3
     g%acc_mdot = 0.0D0
@@ -1036,7 +1036,7 @@ subroutine sub2_accrete_kang25(sind, dt)
     gms    = sub2_ramparam%factG*g%sink_mass
     gam    = sub2_ramparam%gamma
     smallr = sub2_ramparam%smallr
-    smallp = sub2_ramparam%smallc**2/gam
+    smallp = sub2_ramparam%smallp
     dx     = sub2_info%dx
     vol    = dx**3
     racc   = sub2_acc_rcells*dx
@@ -1191,7 +1191,7 @@ subroutine sub2_accrete_custom(sind, dt)
     gms    = sub2_ramparam%factG*g%sink_mass
     gam    = sub2_ramparam%gamma
     smallr = sub2_ramparam%smallr
-    smallp = sub2_ramparam%smallc**2/gam
+    smallp = sub2_ramparam%smallp
     dx     = sub2_info%dx
     vol    = dx**3
     g%acc_mdot = 0.0D0

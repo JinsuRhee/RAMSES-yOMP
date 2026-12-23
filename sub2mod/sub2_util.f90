@@ -13,6 +13,46 @@ subroutine sub2_log(message, rname)
 
 end subroutine sub2_log
 
+!! Entry k of id in the list ids(1:n) (sink ids), trying kguess first; 0: not in it.
+!! The one id look-up of the plain id lists (hand-over, exchange, satellites, mergers,
+!! RAMSES idsink); sub2_sink_index looks up sub2_sinkarray.
+integer function sub2_find_id(id, ids, n, kguess)
+    implicit none
+    integer, intent(in) :: id, n, kguess
+    integer, dimension(*), intent(in) :: ids
+    integer :: k
+    if(kguess >= 1 .and. kguess <= n) then
+        if(ids(kguess) == id) then
+            sub2_find_id = kguess
+            return
+        end if
+    end if
+    do k=1, n
+        if(ids(k) == id) then
+            sub2_find_id = k
+            return
+        end if
+    end do
+    sub2_find_id = 0
+end function sub2_find_id
+
+!! Radiative efficiency of a thin disc around a black hole of spin a (prograde a >= 0),
+!! 1 - sqrt(1 - 2/(3 r_lso)), as RAMSES grow_bondi and growspin (eps_sink).
+real(kind=8) function sub2_eps_spin(a)
+    implicit none
+    real(kind=8), intent(in) :: a
+    real(kind=8) :: z1, z2, r_lso, third
+    third = 1.0D0/3.0D0
+    z1 = 1.0D0 + (1.0D0 - a**2)**third*((1.0D0 + a)**third + (1.0D0 - a)**third)
+    z2 = sqrt(3.0D0*a**2 + z1**2)
+    if(a >= 0.0D0) then
+        r_lso = 3.0D0 + z2 - sqrt((3.0D0 - z1)*(3.0D0 + z1 + 2.0D0*z2))
+    else
+        r_lso = 3.0D0 + z2 + sqrt((3.0D0 - z1)*(3.0D0 + z1 + 2.0D0*z2))
+    end if
+    sub2_eps_spin = 1.0D0 - sqrt(1.0D0 - 2.0D0/(3.0D0*r_lso))
+end function sub2_eps_spin
+
 subroutine sub2_cleanstop()
     use sub2_commons
 #ifndef WITHOUTMPI

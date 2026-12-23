@@ -1556,7 +1556,7 @@ subroutine sub2_grav_ecorr(sind, dt)
     ie  = nd + 2
     str = (/1, sub2_mg(0)%sy, sub2_mg(0)%sz/)
     c   = dt/(2.0D0*sub2_info%dx)
-    efloor = sub2_ramparam%smallc**2/sub2_ramparam%gamma/(sub2_ramparam%gamma - 1.0D0)
+    efloor = sub2_ramparam%efloor
 
     associate(lv => sub2_mg(0), h => sub2_array(sind)%hydro, phi => sub2_array(sind)%phi, &
         & po => sub2_phiold, fm => sub2_hfm)

@@ -943,7 +943,7 @@ contains
             qq(1+dd) = hh(1+dd)/qq(1) + vs(dd)
         end do
         qq(ie) = max((sub2_ramparam%gamma - 1.0D0)*(hh(ie) - 0.5D0*ek/qq(1)), &
-            & qq(1)*sub2_ramparam%smallc**2/sub2_ramparam%gamma)
+            & qq(1)*sub2_ramparam%smallp)
     end subroutine labprim
 
     !! Linear reconstruction of the RAMSES cells at the ghost n (record kr, lattice
@@ -998,7 +998,7 @@ contains
         end do
         !! back to conservative variables (floors as in sub2_godunov)
         q0w(1) = max(q0w(1), sub2_ramparam%smallr)
-        q0w(ie) = max(q0w(ie), q0w(1)*sub2_ramparam%smallc**2/sub2_ramparam%gamma)
+        q0w(ie) = max(q0w(ie), q0w(1)*sub2_ramparam%smallp)
         hh(1) = q0w(1);  ek = 0.0D0
         do dd=1, sub2_ndim
             hh(1+dd) = q0w(1)*q0w(1+dd);  ek = ek + q0w(1+dd)**2
@@ -1069,7 +1069,7 @@ contains
             qq(1+d2) = hc(1+d2)/qq(1);  e2 = e2 + qq(1+d2)**2
         end do
         qq(sub2_ndim+2) = max((sub2_ramparam%gamma - 1.0D0)*(hc(sub2_ndim+2) - 0.5D0*qq(1)*e2), &
-            & qq(1)*sub2_ramparam%smallc**2/sub2_ramparam%gamma)
+            & qq(1)*sub2_ramparam%smallp)
     end subroutine prim
 
     !! Ghost depletion (sub2_bc_deplete): for every face ghost whose face separates two
