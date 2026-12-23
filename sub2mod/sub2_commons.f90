@@ -2,6 +2,21 @@ module sub2_commons
     use sub2_parameters
     implicit none
 
+    !!----- RAMSES cells a grid box overlaps. The box (side B = sub2_info%boxlen, centred on
+    !!       the sink) and the RAMSES cells of the SUB2 level (side L = sub2_info%lcell) obey
+    !!       B < (sub2_nl - 1) L (sub2_box_check), so the box overlaps at most sub2_nl cells
+    !!       per dimension. Lattice r = 0..sub2_nl-1 per dimension from the cell that holds the
+    !!       box corner x_s - B/2 (sub2_syno); bin b = 1 + r1 + nl r2 + nl^2 r3 (sub2_bin,
+    !!       sub2_nbin bins). With the ring of neighbours, r = -1..nl: slot
+    !!       1 + (r1+1) + nlr (r2+1) + nlr^2 (r3+1) (sub2_nslot slots); a pair (lower cell r,
+    !!       direction d) is slot + sub2_nslot (d-1) (sub2_npair).
+    integer, parameter :: sub2_nl = 3
+    integer, parameter :: sub2_nbin = sub2_nl**3
+    integer, parameter :: sub2_nlr = sub2_nl + 2
+    integer, parameter :: sub2_nslot = sub2_nlr**3
+    integer, parameter :: sub2_npair = 3*sub2_nslot
+    integer, parameter :: sub2_npl = sub2_nl - 1           !! RAMSES face planes inside the box per dimension
+
     !!---- Grid variable
     type sub2_gridtype
         !! host sink properties
@@ -42,16 +57,17 @@ module sub2_commons
         !! RAMSES (sub2_sync_collect):
         !!   bstate(n,ivar)   : sum over the sub-steps of the face state (mean of the
         !!                      interior and the ghost cell) x dt x area at ghost n
-        !!   pface(1:3)       : offset of the RAMSES cell face inside the box (sub2_acc_face)
-        !!   pidx(d)          : that face lies between interior indices pidx and pidx+1
+        !!   pface(m,d)       : offset (from the box centre) of the m-th RAMSES cell face
+        !!                      inside the box along d (sub2_box_faces), lattice m-1 | m
+        !!   pidx(m,d)        : that face lies between interior indices pidx and pidx+1
         !!                      along d (0: no such face inside the box)
-        !!   pflux(:,l,d), pstate(:,l,d) : flux x dt x area and face state x dt x area
+        !!   pflux(:,l,m,d), pstate(:,l,m,d) : flux x dt x area and face state x dt x area
         !!                      summed over the SUB2 faces on that plane, per lateral
-        !!                      RAMSES cell l = 1 + s_e1 + 2 s_e2 (the other two dims)
+        !!                      RAMSES cell l = 1 + r_e1 + nl r_e2 (the other two dims)
         real(sub2_dp), dimension(:,:), allocatable :: bstate
-        real(sub2_dp), dimension(1:3) :: pface = 0.0D0
-        integer, dimension(1:3) :: pidx = 0
-        real(sub2_dp), dimension(1:5,1:4,1:3) :: pflux = 0.0D0, pstate = 0.0D0
+        real(sub2_dp), dimension(1:sub2_npl,1:3) :: pface = 0.0D0
+        integer, dimension(1:sub2_npl,1:3) :: pidx = 0
+        real(sub2_dp), dimension(1:5,1:sub2_nl**2,1:sub2_npl,1:3) :: pflux = 0.0D0, pstate = 0.0D0
 
         !! Live modes, sub2_bc_tinterp (sub2_set_ghost_live, sub2_ghost_state):
         !!   gq(n,ivar)    : ghost n at t^n in primitive variables, lab frame (rho, v, P)
@@ -64,8 +80,8 @@ module sub2_commons
 
         !! Active mode, ghost depletion (sub2_bc_deplete > 0, live lattice modes;
         !! sub2_set_ghost_live once per fine step, sub2_boundary every sub-step):
-        !!   gdon(n)    : donor slot of ghost n, 1 + (l1+1) + 4 (l2+1) + 16 (l3+1) with l the
-        !!                RAMSES lattice cell of the ghost relative to the box (-1..2);
+        !!   gdon(n)    : donor slot of ghost n (sub2_slot of the RAMSES lattice cell of the
+        !!                ghost relative to the box, -1..nl);
         !!                0: no transfer face (edge or corner ghost, or ghost and interior
         !!                cell in the same RAMSES cell)
         !!   gvn(n)     : frame velocity along the outward normal of the face of ghost n
@@ -76,7 +92,7 @@ module sub2_commons
         integer, dimension(:), allocatable :: gdon
         real(sub2_dp), dimension(:), allocatable :: gvn, gscl
         real(sub2_dp), dimension(:,:), allocatable :: ghyd0
-        real(sub2_dp), dimension(1:64) :: dep_m = 0.0D0
+        real(sub2_dp), dimension(1:sub2_nslot) :: dep_m = 0.0D0
 
         !! Velocity of the sink frame in which the grid velocities are expressed
         !! (sub2_frame_update); vframe_ok = .false. until it is known (new restart)
@@ -97,19 +113,17 @@ module sub2_commons
         !!   acc_dmstep   : mass removed and not yet taken by RAMSES (added every fine step,
         !!                  handed over by sub2_acc_handover, set to 0 by sub2_acc_take)
         !!   acc_mdotstep : mean rate of the last fine step (removed mass / dt)
-        !!   acc_dmbin(b) : acc_dmstep split by the RAMSES finest cell the removed gas lies in:
-        !!                  the box (side L = finest cell, centred on the sink) overlaps at most
-        !!                  2 cells per dimension, b = 1 + s1 + 2 s2 + 4 s3, s_d = 1 on the
-        !!                  upper side of the cell face inside the box (sub2_acc_face)
+        !!   acc_dmbin(b) : acc_dmstep split by the RAMSES cell (of the SUB2 level) the removed
+        !!                  gas lies in, bin b of the box lattice (sub2_bin)
         !!   acc_mdotmax  : upper limit of the rate from RAMSES (Eddington; 0 while RAMSES
         !!                  holds back accretion, Esave /= 0); < 0 = none. Set every fine step.
         real(sub2_dp) :: acc_m = 0.0D0, acc_mdot = 0.0D0, acc_rho = 0.0D0, acc_c2 = 0.0D0, acc_v2 = 0.0D0
         real(sub2_dp) :: acc_r2k = 0.0D0
         real(sub2_dp) :: acc_dmstep = 0.0D0, acc_mdotstep = 0.0D0
-        real(sub2_dp), dimension(1:8) :: acc_dmbin = 0.0D0
+        real(sub2_dp), dimension(1:sub2_nbin) :: acc_dmbin = 0.0D0
         !!   acc_dpbin(:,b): momentum (grid frame) of the mass in acc_dmbin(b), given to the
         !!                  RAMSES sink with it (accrete_sub2)
-        real(sub2_dp), dimension(1:3,1:8) :: acc_dpbin = 0.0D0
+        real(sub2_dp), dimension(1:3,1:sub2_nbin) :: acc_dpbin = 0.0D0
         real(sub2_dp) :: acc_mdotmax = -1.0D0
         real(sub2_dp), dimension(1:3) :: acc_p = 0.0D0
         !!   acc_jg: angular momentum the accreted gas took from the grid since the start of
@@ -133,7 +147,7 @@ module sub2_commons
         !!              fine step (restart), so that the step limit holds when the
         !!              accretion jumps (sub2_nsub_cap > 0)
         real(sub2_dp) :: fb_ewait = 0.0D0, fb_esave = 0.0D0, fb_ejet = 0.0D0, fb_mjet = 0.0D0
-        real(sub2_dp), dimension(1:5,1:8) :: fb_du = 0.0D0
+        real(sub2_dp), dimension(1:5,1:sub2_nbin) :: fb_du = 0.0D0
         real(sub2_dp) :: fb_mprev = 0.0D0, fb_x = 0.0D0, fb_e = 0.0D0
         real(sub2_dp) :: fb_mdp = 0.0D0, fb_mbud = huge(1.0D0), fb_mdef = 0.0D0
         !!   cool_z  : metallicity of the grid gas (solar units) for the cooling: mass-weighted
@@ -152,7 +166,8 @@ module sub2_commons
 
     !!----- Grid info
     type sub2_infotype
-        real(sub2_dp) :: boxlen                 !! box length of the grid (code unit)
+        real(sub2_dp) :: boxlen                 !! box length of the grid B (code unit; sub2_box_size)
+        real(sub2_dp) :: lcell                  !! RAMSES cell size L of the SUB2 level sub2_lev (code unit)
         integer :: ntot                         !! total number of cells in the grid
         real(sub2_dp) :: dx                     !! cell size of the grid (code unit)
 
@@ -275,8 +290,8 @@ module sub2_commons
         real(sub2_dp) :: acc_m = 0.0D0, acc_mdot = 0.0D0, acc_rho = 0.0D0, acc_c2 = 0.0D0, acc_v2 = 0.0D0
         real(sub2_dp) :: acc_r2k = 0.0D0
         real(sub2_dp) :: acc_dmstep = 0.0D0, acc_mdotstep = 0.0D0
-        real(sub2_dp), dimension(1:8) :: acc_dmbin = 0.0D0
-        real(sub2_dp), dimension(1:3,1:8) :: acc_dpbin = 0.0D0
+        real(sub2_dp), dimension(1:sub2_nbin) :: acc_dmbin = 0.0D0
+        real(sub2_dp), dimension(1:3,1:sub2_nbin) :: acc_dpbin = 0.0D0
         real(sub2_dp) :: acc_mdotmax = -1.0D0
         real(sub2_dp), dimension(1:3) :: acc_p = 0.0D0
         !!   acc_jg: angular momentum the accreted gas took from the grid since the start of
@@ -284,7 +299,7 @@ module sub2_commons
         !!           the jsink of the sink (sub2_accjg, sub2_set_jsink). Reset in sub2_coarse.
         real(sub2_dp), dimension(1:3) :: acc_jg = 0.0D0
         real(sub2_dp) :: fb_ewait = 0.0D0, fb_esave = 0.0D0, fb_ejet = 0.0D0, fb_mjet = 0.0D0
-        real(sub2_dp), dimension(1:5,1:8) :: fb_du = 0.0D0
+        real(sub2_dp), dimension(1:5,1:sub2_nbin) :: fb_du = 0.0D0
         real(sub2_dp) :: fb_mprev = 0.0D0, fb_x = 0.0D0, fb_e = 0.0D0
         real(sub2_dp) :: fb_mdp = 0.0D0, fb_mbud = huge(1.0D0), fb_mdef = 0.0D0
         real(sub2_dp) :: macc0 = 0.0D0
@@ -491,7 +506,10 @@ module sub2_commons
     integer, dimension(:), allocatable :: sub2_acckey
     real(sub2_dp), dimension(:), allocatable :: sub2_accr2
     real(sub2_dp), dimension(:,:), allocatable :: sub2_accoff   !! (1:3, n) cell centre - grid centre
-    integer, parameter :: sub2_naccv = 89         !! accretion state per grid in the auxiliary restart file
+    !! accretion state per grid in the auxiliary restart file (sub2_acc_pack)
+    integer, parameter :: sub2_naccv = 17 + 9*sub2_nbin
+    !! state of an nbody satellite as a flat array (sub2_pt_pack)
+    integer, parameter :: sub2_nptv = 25 + 9*sub2_nbin
 
     !!----- Accretion handed to RAMSES (sub2_acc_handover, every fine step and coarse step;
     !!       read by grow_bondi/accrete_bondi of pm/sink_particle.f90).
@@ -542,13 +560,13 @@ module sub2_commons
     !!----- Transport exchange (sub2_active; sub2_sync_collect, every fine step).
     !!       Active is the mode of RAMSES runs; passive (sub2_active = .false.) is for
     !!       dedicated tests only (standalone tests, comparison runs): see sub2_parameters.
-    !!       Entry i = sub2_sinkarray(i), the same on every rank. The RAMSES finest
-    !!       cells are labelled by their lattice index relative to sub2_syno(:,i), the
-    !!       cell of the lower corner of the grid box: r = -1..2 per dimension. A pair p
+    !!       Entry i = sub2_sinkarray(i), the same on every rank. The RAMSES cells of the
+    !!       SUB2 level are labelled by their lattice index relative to sub2_syno(:,i), the
+    !!       cell of the lower corner of the grid box: r = -1..nl per dimension. A pair p
     !!       is the face between the cell r (lower) and r + e_d (upper),
-    !!       p = 1 + (r1+1) + 4 (r2+1) + 16 (r3+1) + 64 (d-1) (sub2_npair = 192):
+    !!       p = sub2_slot(r) + sub2_nslot (d-1) (sub2_npair):
     !!   sub2_synid, sub2_synhas : sink id, the sink has a grid
-    !!   sub2_syno(:,i)   : lattice index of the cell of the box corner (x_s - L/2)
+    !!   sub2_syno(:,i)   : lattice index of the cell of the box corner (x_s - B/2)
     !!   sub2_synfs(:,p,i): transport of the fine step through the part of face p
     !!                      crossed by SUB2 faces, in +d, lab frame, fixed face
     !!                      (rho, rho v, E; mass units)
@@ -558,15 +576,14 @@ module sub2_commons
     !!   sub2_nrgrid, sub2_rgrid(:) : their grids, sorted
     !!   sub2_rflux(ivar,f,s)       : RAMSES flux x volume of face f (2 d - 1: lower,
     !!                                2 d: upper, in +d) of slot s in godunov_fine
-    integer, parameter :: sub2_npair = 192
     integer :: sub2_synn = 0
     integer, dimension(:), allocatable :: sub2_synid
     logical, dimension(:), allocatable :: sub2_synhas
     integer, dimension(:,:), allocatable :: sub2_syno
     real(sub2_dp), dimension(:,:,:), allocatable :: sub2_synfs
     real(sub2_dp), dimension(:,:), allocatable :: sub2_syna
-    !!   sub2_synst(1:6,b,i): the grid gas in RAMSES cell b = 1 + r1 + 2 r2 + 4 r3 (lattice
-    !!                      r = 0, 1 relative to sub2_syno) at the end of the fine step:
+    !!   sub2_synst(1:6,b,i): the grid gas in RAMSES cell b (sub2_bin, lattice r = 0..nl-1
+    !!                      relative to sub2_syno) at the end of the fine step:
     !!                      mass, momentum, total energy (lab frame; mass units) and the
     !!                      covered fraction f_b of the cell (sub2_restrict)
     !!   sub2_rsdu(1:4)     : momentum and energy added by sub2_restrict on this rank since
@@ -591,7 +608,7 @@ module sub2_commons
     !!   transfers of the next fine step (the same list on every rank; restart file
     !!   sub2_task_*.out):
     !!   sub2_npend          : number of pending transfers
-    !!   sub2_pendi(1:4,n)   : lattice index of l on the finest level (0 .. 2^lmax-1,
+    !!   sub2_pendi(1:4,n)   : lattice index of l on the SUB2 level (0 .. nx 2^sub2_lev - 1,
     !!                         periodic) and d
     !!   sub2_pendu(1:nvar,n): D (extensive, RAMSES variables, l -> l + e_d)
     integer :: sub2_npend = 0
@@ -615,8 +632,7 @@ module sub2_commons
 
     !!----- Mass other than the gas in the grid boxes (live modes with gravity; sub2_comm
     !!   sub2_get_pdens, every fine step): stars, dark matter, other sinks, in the RAMSES
-    !!   finest cells b of the box of entry k (lattice 0, 1 relative to the cell of x_s - L/2,
-    !!   as sub2_synst), RAMSES Poisson source minus the gas minus the cloud of the host sink
+    !!   cells b of the box of entry k (bins as sub2_synst), RAMSES Poisson source minus the gas minus the cloud of the host sink
     !!   (whose mass the grid has as phi_sink), per volume, >= 0, the same on every rank:
     !!   sub2_pden(b,k); sub2_pcld(b,k): the host cloud mass removed (diagnostic).
     !!   sub2_rhop(key): sub2_pden of the cell of every interior key of the grid
@@ -628,5 +644,62 @@ module sub2_commons
     integer :: sub2_phix_id = -huge(1)
     real(sub2_dp), dimension(1:3) :: sub2_phix_x = 0.0D0
     logical :: sub2_phix_new = .false.
+
+    !!----- SUB2 level (sub2_level_update, sub2_coarse): the RAMSES level whose cells the
+    !!       boxes exchange with, the deepest level that exists (nlevelmax once it is
+    !!       refined to); its cell size is sub2_info%lcell. The SUB2 hooks of amr_step and
+    !!       godfine1 run at this level. 0: not set yet.
+    integer :: sub2_lev = 0
+    real(sub2_dp) :: sub2_box_aexp = 1.0D0          !! aexp of the last box size (sub2_box_remap)
+
+contains
+
+    !! bin of the box lattice cell r (0..nl-1 per dimension)
+    pure integer function sub2_bin(r)
+        integer, dimension(1:3), intent(in) :: r
+        sub2_bin = 1 + r(1) + sub2_nl*(r(2) + sub2_nl*r(3))
+    end function sub2_bin
+
+    !! lattice index along d of bin b
+    pure integer function sub2_binr(b, d)
+        integer, intent(in) :: b, d
+        sub2_binr = mod((b-1)/sub2_nl**(d-1), sub2_nl)
+    end function sub2_binr
+
+    !! slot of the lattice cell r of the box and its ring (-1..nl per dimension)
+    pure integer function sub2_slot(r)
+        integer, dimension(1:3), intent(in) :: r
+        sub2_slot = 1 + (r(1)+1) + sub2_nlr*((r(2)+1) + sub2_nlr*(r(3)+1))
+    end function sub2_slot
+
+    !! lattice index of an offset x from the sink along one dimension, from the faces pf
+    !! of sub2_box_lattice (the number of faces at or below x)
+    pure integer function sub2_rof(x, pf)
+        real(sub2_dp), intent(in) :: x
+        real(sub2_dp), dimension(1:sub2_npl), intent(in) :: pf
+        sub2_rof = count(x >= pf)
+    end function sub2_rof
+
+    !! Lattice of the box of a sink at xs (code units, positions from 0, icoarse_min = 0):
+    !! o(d) the RAMSES cell (side L, SUB2 level) holding the box corner xs - B/2;
+    !! pface(m,d) the offset from xs of the face between the lattice cells m-1 and m,
+    !! huge when it is not inside the box (>= B/2).
+    pure subroutine sub2_box_lattice(xs, o, pface)
+        real(sub2_dp), dimension(1:3), intent(in) :: xs
+        integer, dimension(1:3), intent(out) :: o
+        real(sub2_dp), dimension(1:sub2_npl,1:3), intent(out) :: pface
+        integer :: d, m
+        real(sub2_dp) :: hl, l, f
+        hl = 0.5D0*sub2_info%boxlen
+        l  = sub2_info%lcell
+        do d=1, 3
+            o(d) = floor((xs(d) - hl)/l)
+            do m=1, sub2_npl
+                f = dble(o(d) + m)*l - xs(d)
+                if(f >= hl) f = huge(1.0D0)
+                pface(m,d) = f
+            end do
+        end do
+    end subroutine sub2_box_lattice
 
 end module sub2_commons

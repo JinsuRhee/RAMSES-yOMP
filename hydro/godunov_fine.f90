@@ -629,7 +629,7 @@ subroutine godfine1(ind_grid,ncache,ilevel)
   use amr_commons
   use hydro_commons
   use poisson_commons
-  use sub2_commons, only: sub2_nrgrid, sub2_rgrid, sub2_nrslot, sub2_rcell, sub2_rflux   ! SUB2
+  use sub2_commons, only: sub2_nrgrid, sub2_rgrid, sub2_nrslot, sub2_rcell, sub2_rflux, sub2_lev   ! SUB2
   implicit none
   integer::ilevel,ncache
   integer,dimension(1:nvector)::ind_grid
@@ -926,10 +926,10 @@ subroutine godfine1(ind_grid,ncache,ilevel)
 
   !---------------------------------------------------------------------
   ! SUB2: face fluxes (x volume) of the cells of the transport
-  ! exchange with the SUB2 grids (sub2_sync_flag: owned cells at nlevelmax, grids
+  ! exchange with the SUB2 grids (sub2_sync_flag: owned cells at sub2_lev, grids
   ! sorted in sub2_rgrid); face 2 idim - 1: lower, 2 idim: upper, both in +idim
   !---------------------------------------------------------------------
-  if(sub2_nrgrid>0 .and. ilevel==nlevelmax)then
+  if(sub2_nrgrid>0 .and. ilevel==sub2_lev)then
      do i=1,ncache
         ilo=1; ihi=sub2_nrgrid; lsub2=.false.
         do while(ilo<=ihi)

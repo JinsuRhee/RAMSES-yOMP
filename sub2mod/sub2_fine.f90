@@ -173,12 +173,11 @@ subroutine sub2_fine_update()
         end do
     end if
 
-    !!----- 3. Active mode: RAMSES cell faces inside the box and the accumulators of
-    !!          the transport through them (bstate is reset with bflux above)
-    if(sub2_active) then
-        do i=1, sub2_info%indend
-            call sub2_sync_setup(i)
-        end do
-    end if
+    !!----- 3. RAMSES cell faces inside the box (the bins of the accretion and feedback,
+    !!          every mode) and, active mode, the accumulators of the transport through
+    !!          them (bstate is reset with bflux above)
+    do i=1, sub2_info%indend
+        call sub2_sync_setup(i)
+    end do
 
 end subroutine sub2_fine_update

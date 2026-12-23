@@ -57,8 +57,8 @@ The first prototype (`subsub/`, commits `4665da5`…`e1d4132`) is deleted. SUB2 
 ## `amr/amr_step.f90`
 
 `amr_step`
-- **New module use:** `use sub2_commons, only: sub2_on, sub2_dtcap`.
-- **Changes:** all calls are made only with `sub2_on`. Except for `sub2_coarse`, they are made only at `ilevel == nlevelmax`.
+- **New module use:** `use sub2_commons, only: sub2_on, sub2_dtcap, sub2_smbh, sub2_lev`.
+- **Changes:** all calls are made only with `sub2_on`. Except for `sub2_coarse`, they are made only at `ilevel == sub2_lev`, the SUB2 level: the deepest level that exists (`sub2_level_update`, every coarse step; `nlevelmax` once it is refined to, lower while cosmological levels are not open yet or with `nlevelsheld`).
 
 | Where | Call | Reason |
 |---|---|---|
@@ -83,7 +83,7 @@ The first prototype (`subsub/`, commits `4665da5`…`e1d4132`) is deleted. SUB2 
 ## `hydro/godunov_fine.f90`
 
 `godfine1`
-- **Change:** at `nlevelmax`, a binary search of `ind_grid` in `sub2_rgrid`. For the listed cells, the face fluxes (times the cell volume) are copied to `sub2_rflux`.
+- **Change:** at `sub2_lev`, a binary search of `ind_grid` in `sub2_rgrid`. For the listed cells, the face fluxes (times the cell volume) are copied to `sub2_rflux`.
 - **Reason:** the transport exchange (`sub2_active`) needs the RAMSES flux through the cells the grid covers, so that the exchange can replace it with the SUB2 flux. With no grid, `sub2_nrgrid = 0` and the block is skipped.
 
 ## `pm/sink_particle.f90`
@@ -117,7 +117,7 @@ These are the RAMSES-side routines of the coupling. Unlike the core, they use th
 | `sub2_nbody_fixsink` | `create_sink` | After `update_sink_position_velocity` (which takes the RAMSES cloud mean), puts each satellite back on its SUB2 orbit, so that `create_cloud_from_sink` re-creates its cloud there. |
 | `sub2_setsink` (`sub2_comm.f90`) | `sub2_nbody_step` | Writes the SUB2 position and velocity of a satellite into `xsink`, `vsink` at every fine step. |
 | `sub2_spin_mass` | `sub2_grow` | Black-hole mass gained through the grids, for `growspin`. |
-| `sub2_grow` | `amr_step`, before `grow_bondi` / `grow_jeans` | For the SMBH sinks of SUB2, once per fine step at `nlevelmax`: `dMBHoverdt` = SUB2 rate (`sub2_grid_mdot`), `dMEdoverdt` (Eddington, efficiency of the spin or 0.1), `dMEd_coarse`, and `growspin` with the mass SUB2 gave them. Independent of `bondi`. |
+| `sub2_grow` | `amr_step`, before `grow_bondi` / `grow_jeans` | For the SMBH sinks of SUB2, once per fine step at `sub2_lev`: `dMBHoverdt` = SUB2 rate (`sub2_grid_mdot`), `dMEdoverdt` (Eddington, efficiency of the spin or 0.1), `dMEd_coarse`, and `growspin` with the mass SUB2 gave them. Independent of `bondi`. |
 | `sub2_sync_flag`, `sub2_sync_cells`, `pair_cells`, `sub2_sync_entry` | `amr_step` | Transport exchange through the RAMSES faces the grids cross. |
 | `sub2_sink_update`, `accrete_sub2`, `feedback_sub2` | `amr_step` | Accretion taken from the cells, sinks updated, feedback added to the cells. |
 | `sub2_restrict`, `sub2_src` | `amr_step` | Restriction (a cell two grids cover in parts takes both changes from the same state); the RAMSES sources in covered cells go to the grids. |

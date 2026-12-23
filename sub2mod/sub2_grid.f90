@@ -337,8 +337,8 @@ end subroutine sub2_write_aux
 !################################################################
 !! Accretion state of sub2_array(sind) <-> flat array (restart, move):
 !!   acc_m, acc_p(1:3), acc_mdot, acc_rho, acc_c2, acc_v2, acc_r2k, acc_dmstep, acc_mdotstep,
-!!   acc_dmbin(1:8), ic_fix, fb_ewait, fb_esave, fb_ejet, fb_mjet, fb_du(1:40), fb_mdef,
-!!   acc_dpbin(1:24)   (sub2_naccv = 89)
+!!   acc_dmbin(1:nb), ic_fix, fb_ewait, fb_esave, fb_ejet, fb_mjet, fb_du(1:5 nb), fb_mdef,
+!!   acc_dpbin(1:3 nb)   (nb = sub2_nbin; sub2_naccv = 17 + 9 nb)
 subroutine sub2_acc_pack(sind, a)
     use sub2_commons
     implicit none
@@ -349,8 +349,8 @@ subroutine sub2_acc_pack(sind, a)
     associate(g => sub2_array(sind))
     a = (/g%acc_m, g%acc_p(1), g%acc_p(2), g%acc_p(3), g%acc_mdot, g%acc_rho, g%acc_c2, g%acc_v2, g%acc_r2k, &
         & g%acc_dmstep, g%acc_mdotstep, g%acc_dmbin, merge(1.0D0, 0.0D0, g%ic_fix), &
-        & g%fb_ewait, g%fb_esave, g%fb_ejet, g%fb_mjet, reshape(g%fb_du, (/40/)), g%fb_mdef, &
-        & reshape(g%acc_dpbin, (/24/))/)
+        & g%fb_ewait, g%fb_esave, g%fb_ejet, g%fb_mjet, reshape(g%fb_du, (/5*sub2_nbin/)), g%fb_mdef, &
+        & reshape(g%acc_dpbin, (/3*sub2_nbin/))/)
     end associate
 
 end subroutine sub2_acc_pack
@@ -360,6 +360,8 @@ subroutine sub2_acc_unpack(sind, a)
 
     integer, intent(in) :: sind
     real(sub2_dp), dimension(1:sub2_naccv), intent(in) :: a
+
+    integer :: i0
 
     associate(g => sub2_array(sind))
     g%acc_m    = a(1)
@@ -371,15 +373,17 @@ subroutine sub2_acc_unpack(sind, a)
     g%acc_r2k  = a(9)
     g%acc_dmstep = a(10)
     g%acc_mdotstep = a(11)
-    g%acc_dmbin    = a(12:19)
-    g%ic_fix       = a(20) > 0.5D0
-    g%fb_ewait     = a(21)
-    g%fb_esave     = a(22)
-    g%fb_ejet      = a(23)
-    g%fb_mjet      = a(24)
-    g%fb_du        = reshape(a(25:64), (/5, 8/))
-    g%fb_mdef      = a(65)
-    g%acc_dpbin    = reshape(a(66:89), (/3, 8/))
+    g%acc_dmbin    = a(12:11+sub2_nbin)
+    i0 = 11 + sub2_nbin
+    g%ic_fix       = a(i0+1) > 0.5D0
+    g%fb_ewait     = a(i0+2)
+    g%fb_esave     = a(i0+3)
+    g%fb_ejet      = a(i0+4)
+    g%fb_mjet      = a(i0+5)
+    g%fb_du        = reshape(a(i0+6:i0+5+5*sub2_nbin), (/5, sub2_nbin/))
+    i0 = i0 + 5 + 5*sub2_nbin
+    g%fb_mdef      = a(i0+1)
+    g%acc_dpbin    = reshape(a(i0+2:i0+1+3*sub2_nbin), (/3, sub2_nbin/))
     end associate
 
 end subroutine sub2_acc_unpack
@@ -493,7 +497,7 @@ end subroutine sub2_set_ic
 !!     M_S = sum over the interior of rho dV.
 !!   Sink at a cell centre: grid mass = cell mass. Box across several cells: the mass
 !!   of their covered parts at uniform density, the only split RAMSES knows.
-!!   Waits (ic_fix kept) while an overlapping cell is coarser than nlevelmax.
+!!   Waits (ic_fix kept) while an overlapping cell is coarser than the SUB2 level.
 subroutine sub2_ic_match(sind, kb0, kb1)
     use sub2_commons
     implicit none
@@ -515,7 +519,7 @@ subroutine sub2_ic_match(sind, kb0, kb1)
             vol = vol*max(ov, 0.0D0)
         end do
         if(vol <= 1.0D-12*lf**3) cycle
-        if(nint(sub2_bc(sub2_bc_lev, kb)) < sub2_ramparam%lmax) return      !! not refined yet: later
+        if(nint(sub2_bc(sub2_bc_lev, kb)) < sub2_lev) return               !! not refined yet: later
         mr = mr + sub2_bc(sub2_bc_u, kb)*vol
     end do
 
@@ -753,8 +757,9 @@ subroutine sub2_set_ghost_live(sind)
         !$omp end parallel do
 
     else
-        !!----- livebc2/3, splitbc2/3, sinkbc2/3: lattice of finest cells, lat(m) = record index
-        lf   = sub2_info%boxlen
+        !!----- livebc2/3, splitbc2/3, sinkbc2/3: lattice of the cells of the SUB2 level,
+        !!      lat(m) = record index
+        lf   = sub2_info%lcell
         xref = sub2_bc(sub2_bc_x:sub2_bc_x+2, kb0)
         mlo = huge(1);  mhi = -huge(1)
         do kb=kb0, kb1
@@ -769,7 +774,7 @@ subroutine sub2_set_ghost_live(sind)
             lat(m(1),m(2),m(3)) = kb
         end do
         if(nmiss > 0) then
-            call sub2_log('RAMSES cells do not form a lattice of finest cells', 'sub2_set_ghost_live')
+            call sub2_log('RAMSES cells do not form a lattice of the SUB2 level', 'sub2_set_ghost_live')
             call sub2_cleanstop()
         end if
 
@@ -793,8 +798,9 @@ subroutine sub2_set_ghost_live(sind)
             nbe = sub2_bc_massnb
             nvirt_p = 0
             do kb=kb0, kb1
-                if(nint(sub2_bc(sub2_bc_lev, kb)) >= sub2_ramparam%lmax) cycle
-                t = maxval(abs(sub2_bc(sub2_bc_x:sub2_bc_x+2, kb))) - lf      !! gap to the box (max norm)
+                if(nint(sub2_bc(sub2_bc_lev, kb)) >= sub2_lev) cycle
+                t = maxval(abs(sub2_bc(sub2_bc_x:sub2_bc_x+2, kb))) &
+                    & - (0.5D0*sub2_info%boxlen + 0.5D0*lf)                       !! gap to the box (max norm)
                 if(t < (1.0D0 - 1.0D-9)*lf) nvirt_p = nvirt_p + 1           !! A or the first layer of B
                 if(t < 0.0D0) nmiss_v = nmiss_v + 1                          !! overlapping cell is virtual
             end do
@@ -1083,8 +1089,8 @@ contains
         real(sub2_dp) :: bl, hl
         real(sub2_dp), dimension(1:3) :: xs, xg, xi, rr
         real(sub2_dp), dimension(1:sub2_nhydro) :: hh
-        bl = sub2_info%boxlen
-        hl = 0.5D0*bl
+        bl = sub2_info%lcell                                    !! RAMSES cell (SUB2 level)
+        hl = 0.5D0*sub2_info%boxlen
         xs = sub2_sinkarray(sub2_array(sind)%sink_ind)%sink_pos
         do dd=1, 3
             o(dd) = floor((xs(dd) - hl)/bl)
@@ -1116,8 +1122,8 @@ contains
                 li(l) = floor(xi(l)/bl) - o(l)
             end do
             if(lg(e1) == li(e1)) cycle                          !! inside one RAMSES cell
-            if(any(lg < -1) .or. any(lg > 2)) cycle
-            slot = 1 + (lg(1) + 1) + 4*(lg(2) + 1) + 16*(lg(3) + 1)
+            if(any(lg < -1) .or. any(lg > sub2_nl)) cycle
+            slot = sub2_slot(lg)
             g%gdon(n2) = slot
             g%gvn(n2)  = merge(1.0D0, -1.0D0, gi(e1) > sub2_nn)*g%vframe(e1)
             if(g%dep_m(slot) <= 0.0D0) then
@@ -1177,7 +1183,7 @@ subroutine sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
     integer :: ii, jj, kk, ncl, ir, kb, js, nsrc, a, b, c, d
     integer, dimension(1:3) :: lo, hi, i0, mk
     integer, dimension(:,:), allocatable :: isrc
-    real(sub2_dp) :: lf, dxc, rcl, mcl, pi4, fac, sr, vol, ov, rho
+    real(sub2_dp) :: lf, hb, dxc, rcl, mcl, pi4, fac, sr, vol, ov, rho
     real(sub2_dp), dimension(1:3) :: p, u, fr, xk
     real(sub2_dp), dimension(1:2,1:3) :: wc
     real(sub2_dp), dimension(:,:,:), allocatable :: cm
@@ -1186,7 +1192,8 @@ subroutine sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
     real(sub2_dp), dimension(1:3) :: dsat
     integer, external :: sub2_sink_index
 
-    lf  = sub2_info%boxlen
+    lf  = sub2_info%lcell                     !! RAMSES cell (SUB2 level)
+    hb  = 0.5D0*sub2_info%boxlen              !! half box
     pi4 = 4.0D0*acos(-1.0D0)
     ir  = sub2_ramparam%ir_cloud
     dxc = sub2_ramparam%scale*0.5D0**(sub2_ramparam%lmax - sub2_ramparam%nlevelsheld)/sub2_ramparam%aexp
@@ -1202,8 +1209,8 @@ subroutine sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
         lo(d) = min(lo(d), floor((-rcl - xref(d))/lf) - 1)
         hi(d) = max(hi(d), floor(( rcl - xref(d))/lf) + 2)
         if(sub2_nsat > 0) then                       !! satellite clouds (inside the box)
-            lo(d) = min(lo(d), floor((-rcl - 0.5D0*lf - xref(d))/lf) - 1)
-            hi(d) = max(hi(d), floor(( rcl + 0.5D0*lf - xref(d))/lf) + 2)
+            lo(d) = min(lo(d), floor((-rcl - hb - xref(d))/lf) - 1)
+            hi(d) = max(hi(d), floor(( rcl + hb - xref(d))/lf) + 2)
         end if
     end do
     allocate(cm(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3)))
@@ -1276,14 +1283,14 @@ subroutine sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
         call add_cloud(sub2_sinkarray(jsat)%sink_mass, dsat)
     end do
 
-    !! Gas of the records overlapping the grid box [-L/2, L/2]^3 (splitbc only;
+    !! Gas of the records overlapping the grid box [-B/2, B/2]^3 (splitbc only;
     !! sinkbc: the grid gas stays in E)
     do kb=kb0, kb1
         if(.not. sub2_bc_splitgas) exit
         xk  = sub2_bc(sub2_bc_x:sub2_bc_x+2, kb)
         vol = 1.0D0
         do d=1, 3
-            ov  = min(xk(d) + 0.5D0*lf, 0.5D0*lf) - max(xk(d) - 0.5D0*lf, -0.5D0*lf)
+            ov  = min(xk(d) + 0.5D0*lf, hb) - max(xk(d) - 0.5D0*lf, -hb)
             vol = vol*max(ov, 0.0D0)
         end do
         if(sub2_bc_cellmass) then
@@ -1333,7 +1340,7 @@ contains
     logical function prism_cell(xk, lf)
         real(sub2_dp), dimension(1:3), intent(in) :: xk
         real(sub2_dp), intent(in) :: lf
-        prism_cell = maxval(abs(xk)) - lf < (dble(nbe) - 1.0D-9)*lf
+        prism_cell = maxval(abs(xk)) - (hb + 0.5D0*lf) < (dble(nbe) - 1.0D-9)*lf
     end function prism_cell
 
     !! RAMSES cloud of a sink of mass msk at off (relative to the grid sink), CIC on the
@@ -1434,16 +1441,17 @@ subroutine sub2_split_prism(sind, kb0, kb1, nbe)
     integer, intent(in) :: sind, kb0, kb1, nbe       !! nbe: prism layers actually used
 
     integer :: nc, ncmax, kb, d, j, key, n
-    real(sub2_dp) :: lf, dv, vol, ov, s, hx, fv, r2, rr
+    real(sub2_dp) :: lf, hb, dv, vol, ov, s, hx, fv, r2, rr
     real(sub2_dp), dimension(1:3) :: xk, x, y
     real(sub2_dp), dimension(:,:), allocatable :: clo, chi, blo, bhi
     real(sub2_dp), dimension(:), allocatable :: mram, msub, vin, rout
 
-    lf = sub2_info%boxlen
+    lf = sub2_info%lcell                      !! RAMSES cell (SUB2 level)
+    hb = 0.5D0*sub2_info%boxlen               !! half box
     dv = sub2_info%dx**3
 
-    !! Prism cells: overlapping the box [-L/2, L/2]^3, or within sub2_bc_massnb cells of it
-    ncmax = (2*nbe + 2)**3
+    !! Prism cells: overlapping the box [-B/2, B/2]^3, or within sub2_bc_massnb cells of it
+    ncmax = (2*nbe + sub2_nl)**3
     allocate(clo(1:3,ncmax), chi(1:3,ncmax), blo(1:3,ncmax), bhi(1:3,ncmax))
     allocate(mram(ncmax), msub(ncmax), vin(ncmax), rout(ncmax))
     nc = 0
@@ -1452,7 +1460,7 @@ subroutine sub2_split_prism(sind, kb0, kb1, nbe)
         if(.not. prism_cell(xk, lf)) cycle
         vol = 1.0D0
         do d=1, 3
-            ov  = min(xk(d) + 0.5D0*lf, 0.5D0*lf) - max(xk(d) - 0.5D0*lf, -0.5D0*lf)
+            ov  = min(xk(d) + 0.5D0*lf, hb) - max(xk(d) - 0.5D0*lf, -hb)
             vol = vol*max(ov, 0.0D0)
         end do
         nc = nc + 1
@@ -1462,8 +1470,8 @@ subroutine sub2_split_prism(sind, kb0, kb1, nbe)
         end if
         clo(:,nc) = xk - 0.5D0*lf
         chi(:,nc) = xk + 0.5D0*lf
-        blo(:,nc) = max(clo(:,nc), -0.5D0*lf)
-        bhi(:,nc) = min(chi(:,nc),  0.5D0*lf)
+        blo(:,nc) = max(clo(:,nc), -hb)
+        bhi(:,nc) = min(chi(:,nc),  hb)
         mram(nc)  = (sub2_bc(sub2_bc_u, kb) - sub2_ramparam%rho_tot)*lf**3
         vin(nc)   = vol
     end do
@@ -1476,9 +1484,9 @@ subroutine sub2_split_prism(sind, kb0, kb1, nbe)
         if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn .or. &
          & sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn .or. &
          & sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-        x(1) = (dble(sub2_key1tox(key)) - 0.5D0)*sub2_info%dx - 0.5D0*lf
-        x(2) = (dble(sub2_key1toy(key)) - 0.5D0)*sub2_info%dx - 0.5D0*lf
-        x(3) = (dble(sub2_key1toz(key)) - 0.5D0)*sub2_info%dx - 0.5D0*lf
+        x(1) = (dble(sub2_key1tox(key)) - 0.5D0)*sub2_info%dx - hb
+        x(2) = (dble(sub2_key1toy(key)) - 0.5D0)*sub2_info%dx - hb
+        x(3) = (dble(sub2_key1toz(key)) - 0.5D0)*sub2_info%dx - hb
         do j=1, nc
             if(vin(j) <= 0.0D0) cycle
             fv = product(max(min(x + hx, chi(:,j)) - max(x - hx, clo(:,j)), 0.0D0))/dv
@@ -1496,9 +1504,9 @@ subroutine sub2_split_prism(sind, kb0, kb1, nbe)
     !$omp parallel do private(n,key,x,j,s,y,r2,rr) schedule(dynamic,64)
     do n=1, sub2_nghost
         key  = sub2_ghostkey(n)
-        x(1) = (dble(sub2_key1tox(key)) - 0.5D0)*sub2_info%dx - 0.5D0*lf
-        x(2) = (dble(sub2_key1toy(key)) - 0.5D0)*sub2_info%dx - 0.5D0*lf
-        x(3) = (dble(sub2_key1toz(key)) - 0.5D0)*sub2_info%dx - 0.5D0*lf
+        x(1) = (dble(sub2_key1tox(key)) - 0.5D0)*sub2_info%dx - hb
+        x(2) = (dble(sub2_key1toy(key)) - 0.5D0)*sub2_info%dx - hb
+        x(3) = (dble(sub2_key1toz(key)) - 0.5D0)*sub2_info%dx - hb
         s = 0.0D0
         do j=1, nc
             if(rout(j) == 0.0D0) cycle
@@ -1528,7 +1536,7 @@ contains
     logical function prism_cell(xk, lf)
         real(sub2_dp), dimension(1:3), intent(in) :: xk
         real(sub2_dp), intent(in) :: lf
-        prism_cell = maxval(abs(xk)) - lf < (dble(nbe) - 1.0D-9)*lf
+        prism_cell = maxval(abs(xk)) - (hb + 0.5D0*lf) < (dble(nbe) - 1.0D-9)*lf
     end function prism_cell
 
     !! int_prism dV/|r - x| for the prism [lo, hi] (sub2_util.f90)
@@ -1544,7 +1552,7 @@ end subroutine sub2_split_prism
 !################################################################
 !! Mass of the cloud of a sink of mass msk (RAMSES create_cloud_from_sink: particles of
 !! mass msk/ncloud on the lattice (i,j,k) dx_min/2 within ir_cloud dx_min of the sink),
-!! deposited by CIC on the finest cell (size dx_min) whose centre is xrel from the sink,
+!! deposited by CIC on the RAMSES cell of the SUB2 level (size L) whose centre is xrel from the sink,
 !! as rho_fine does (the same lattice as sub2_split_self). point_mass_sink: the whole
 !! mass on the central particle, CIC at the sink.
 real(kind=8) function sub2_cloud_mass(msk, xrel)
@@ -1553,15 +1561,16 @@ real(kind=8) function sub2_cloud_mass(msk, xrel)
     real(kind=8), intent(in) :: msk
     real(kind=8), dimension(1:3), intent(in) :: xrel
     integer :: ii, jj, kk, ir, ncl
-    real(kind=8) :: dxc, rcl, w
+    real(kind=8) :: dxc, rcl, w, lc
     real(kind=8), dimension(1:3) :: p
     ir  = sub2_ramparam%ir_cloud
     dxc = sub2_ramparam%scale*0.5D0**(sub2_ramparam%lmax - sub2_ramparam%nlevelsheld)/sub2_ramparam%aexp
     rcl = dble(ir)*dxc
+    lc  = sub2_info%lcell                     !! CIC width: the RAMSES cell of the SUB2 level
     sub2_cloud_mass = 0.0D0
     !! point_mass_sink: the whole mass on the central particle (at the sink)
     if(sub2_ramparam%point_mass_sink) then
-        sub2_cloud_mass = msk*product(max(1.0D0 - abs(xrel)/dxc, 0.0D0))
+        sub2_cloud_mass = msk*product(max(1.0D0 - abs(xrel)/lc, 0.0D0))
         return
     end if
     ncl = 0
@@ -1572,9 +1581,137 @@ real(kind=8) function sub2_cloud_mass(msk, xrel)
                 p = (/dble(ii), dble(jj), dble(kk)/)*dxc/2.0D0
                 if(sqrt(sum(p**2)) > rcl) cycle
                 ncl = ncl + 1
-                w = w + product(max(1.0D0 - abs(p - xrel)/dxc, 0.0D0))
+                w = w + product(max(1.0D0 - abs(p - xrel)/lc, 0.0D0))
             end do
         end do
     end do
     if(ncl > 0) sub2_cloud_mass = msk*w/dble(ncl)
 end function sub2_cloud_mass
+!!
+!!=================================================================================
+!! Cosmological runs (sub2_coarse, every coarse step): the grid box B is dx_min of
+!! RAMSES, a fixed physical length, so in code (comoving) units it shrinks as 1/aexp.
+!! Once aexp has grown by sub2_box_remap_tol since the last box size (sub2_box_aexp),
+!! every grid is remapped to the new box B' = B s, s = aexp_old/aexp (< 1), with the
+!! same centre (the sink) and the same number of cells:
+!!   - conservative overlap average of the hydro variables and phi (per volume;
+!!     tensor product of 1D overlaps; the new box lies inside the old one, the gas of
+!!     the outer shell (s - 1)/2 B thick is left to RAMSES, which holds it already);
+!!   - the tables that depend on dx (distance, sink potential, accretion and feedback
+!!     offsets and radii, Poisson level spacing) scale by s; the key lists do not change.
+!! The ghost states are refilled from RAMSES at the next fine step. Non-cosmological
+!! runs: aexp = 1, nothing to do. sub2_ndim = 3 only.
+!!=================================================================================
+subroutine sub2_box_remap()
+    use sub2_commons
+    implicit none
+    integer :: ind, i, j, k, io, jo, ko, n, key, ivar, nv
+    real(sub2_dp) :: s, aex, dxo, dxn, off, lo, hi, acc
+    integer, dimension(1:2, 1:sub2_nn) :: oi            !! old cells overlapping new cell i
+    real(sub2_dp), dimension(1:2, 1:sub2_nn) :: ow      !! their overlap / dx_new
+    real(sub2_dp), dimension(:,:,:,:), allocatable :: uo
+
+    aex = sub2_ramparam%aexp
+    if(aex <= sub2_box_aexp*(1.0D0 + sub2_box_remap_tol)) return
+    if(sub2_ndim /= 3) return
+    s   = sub2_box_aexp/aex
+    n   = sub2_nn
+    dxo = sub2_info%dx
+    dxn = dxo*s
+    off = 0.5D0*dble(n)*(dxo - dxn)                     !! new low edge in the old box
+    !! 1D overlaps: new cell i = [off + (i-1) dxn, off + i dxn] in old-box coordinates
+    oi = 1
+    ow = 0.0D0
+    do i=1, n
+        lo = off + dble(i-1)*dxn
+        hi = lo + dxn
+        io = min(max(int(lo/dxo) + 1, 1), n)
+        oi(1,i) = io
+        ow(1,i) = (min(hi, dble(io)*dxo) - lo)/dxn
+        if(ow(1,i) < 1.0D0 - 1.0D-12 .and. io < n) then
+            oi(2,i) = io + 1
+            ow(2,i) = 1.0D0 - ow(1,i)
+        else
+            oi(2,i) = io
+            ow(1,i) = 1.0D0
+            ow(2,i) = 0.0D0
+        end if
+    end do
+
+    nv = sub2_nhydro + 1
+    allocate(uo(1:n, 1:n, 1:n, 1:nv))
+    do ind=1, sub2_info%indend
+        if(.not. allocated(sub2_array(ind)%hydro)) cycle
+        !$omp parallel do collapse(2) private(i,j,k,key) schedule(static)
+        do k=1, n
+            do j=1, n
+                do i=1, n
+                    key = sub2_keynto1(i,j,k)
+                    uo(i,j,k,1:sub2_nhydro) = sub2_array(ind)%hydro(key,1:sub2_nhydro)
+                    uo(i,j,k,nv) = sub2_array(ind)%phi(key)
+                end do
+            end do
+        end do
+        !$omp end parallel do
+        !$omp parallel do collapse(2) private(i,j,k,key,io,jo,ko,ivar,acc) schedule(static)
+        do k=1, n
+            do j=1, n
+                do i=1, n
+                    key = sub2_keynto1(i,j,k)
+                    do ivar=1, nv
+                        acc = 0.0D0
+                        do ko=1, 2
+                            do jo=1, 2
+                                do io=1, 2
+                                    acc = acc + ow(io,i)*ow(jo,j)*ow(ko,k)*uo(oi(io,i),oi(jo,j),oi(ko,k),ivar)
+                                end do
+                            end do
+                        end do
+                        if(ivar <= sub2_nhydro) then
+                            sub2_array(ind)%hydro(key,ivar) = acc
+                        else
+                            sub2_array(ind)%phi(key) = acc
+                        end if
+                    end do
+                end do
+            end do
+        end do
+        !$omp end parallel do
+    end do
+    deallocate(uo)
+
+    call sub2_box_scale(s)
+    if(sub2_ramparam%myid == 1) write(*,'(a,f9.5,a,es12.4,a,f8.5)') ' SUBSUB sub2_box_remap: aexp', aex, &
+        & '  box', sub2_info%boxlen, '  factor', s
+    sub2_box_aexp = aex
+end subroutine sub2_box_remap
+!!
+!! The box and the tables that depend on dx scale by s (sub2_box_remap; sub2_restart_read
+!! for a grid file written with another box).
+subroutine sub2_box_scale(s)
+    use sub2_commons
+    implicit none
+    real(sub2_dp), intent(in) :: s
+    integer :: l, key
+    real(sub2_dp), external :: sub2_sinkrinv
+    sub2_info%boxlen = sub2_info%boxlen*s
+    sub2_info%dx     = sub2_info%dx*s
+    sub2_dist2 = sub2_dist2*s*s
+    do key=1, sub2_info%ntot
+        sub2_rinv(key) = sub2_sinkrinv(sqrt(sub2_dist2(key)))
+    end do
+    if(sub2_nacc > 0) then
+        sub2_accr2  = sub2_accr2*s*s
+        sub2_accoff = sub2_accoff*s
+    end if
+    if(sub2_nfb > 0) sub2_fboff = sub2_fboff*s
+    sub2_fbr  = sub2_fbr*s
+    sub2_jetr = sub2_jetr*s
+    if(allocated(sub2_mg)) then
+        do l=lbound(sub2_mg,1), ubound(sub2_mg,1)
+            sub2_mg(l)%dx = sub2_mg(l)%dx*s
+        end do
+    end if
+    sub2_rhop_id = -huge(1)
+    sub2_phix_id = -huge(1)
+end subroutine sub2_box_scale

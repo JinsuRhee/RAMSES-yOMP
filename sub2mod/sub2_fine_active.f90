@@ -38,7 +38,10 @@ subroutine sub2_acc_handover()
 #endif
     implicit none
 
-    integer, parameter :: nv = 78                   !! has, dm, mdot, dmbin(1:8), fb_du(1:5,1:8), dpbin(1:3,1:8), jg(1:3)
+    !! has, dm, mdot, dmbin(1:nb), fb_du(1:5,1:nb), dpbin(1:3,1:nb), jg(1:3)   (nb = sub2_nbin)
+    integer, parameter :: nb = sub2_nbin
+    integer, parameter :: nv = 6 + 9*nb
+    integer, parameter :: jf = 3 + nb, jp = 3 + 6*nb, jj = 3 + 9*nb   !! offsets of fb_du, dpbin, jg
     integer :: i, k, n, b, s
     real(sub2_dp), dimension(1:3) :: vf
     real(sub2_dp), dimension(1:5) :: du
@@ -61,19 +64,19 @@ subroutine sub2_acc_handover()
         buf(nv*(k-1)+1)  = 1.0D0
         buf(nv*(k-1)+2)  = sub2_array(i)%acc_dmstep
         buf(nv*(k-1)+3)  = sub2_array(i)%acc_mdotstep
-        buf(nv*(k-1)+4:nv*(k-1)+11) = sub2_array(i)%acc_dmbin
+        buf(nv*(k-1)+4:nv*(k-1)+3+nb) = sub2_array(i)%acc_dmbin
         !! AGN feedback per RAMSES cell, grid frame -> lab (Galilean transform)
         vf = sub2_array(i)%vframe
-        do b=1, 8
+        do b=1, nb
             du      = sub2_array(i)%fb_du(:,b)
             du(5)   = du(5) + sum(du(2:4)*vf) + 0.5D0*du(1)*sum(vf**2)
             du(2:4) = du(2:4) + du(1)*vf
-            buf(nv*(k-1)+12+5*(b-1):nv*(k-1)+16+5*(b-1)) = du
+            buf(nv*(k-1)+jf+1+5*(b-1):nv*(k-1)+jf+5*b) = du
             !! momentum of the removed mass, grid frame -> lab
-            buf(nv*(k-1)+52+3*(b-1):nv*(k-1)+54+3*(b-1)) = sub2_array(i)%acc_dpbin(:,b) + sub2_array(i)%acc_dmbin(b)*vf
+            buf(nv*(k-1)+jp+1+3*(b-1):nv*(k-1)+jp+3*b) = sub2_array(i)%acc_dpbin(:,b) + sub2_array(i)%acc_dmbin(b)*vf
         end do
         !! angular momentum of the accreted gas (jsink)
-        buf(nv*(k-1)+76:nv*k) = sub2_array(i)%acc_jg
+        buf(nv*(k-1)+jj+1:nv*k) = sub2_array(i)%acc_jg
         !! nbody satellites of this grid (state on this rank, sub2_satst; same frame)
         do s=1, sub2_nsat
             if(sub2_sathost(s) /= sub2_array(i)%sink_id) cycle
@@ -83,15 +86,15 @@ subroutine sub2_acc_handover()
             buf(nv*(k-1)+1)  = 1.0D0
             buf(nv*(k-1)+2)  = p%acc_dmstep
             buf(nv*(k-1)+3)  = p%acc_mdotstep
-            buf(nv*(k-1)+4:nv*(k-1)+11) = p%acc_dmbin
-            do b=1, 8
+            buf(nv*(k-1)+4:nv*(k-1)+3+nb) = p%acc_dmbin
+            do b=1, nb
                 du      = p%fb_du(:,b)
                 du(5)   = du(5) + sum(du(2:4)*vf) + 0.5D0*du(1)*sum(vf**2)
                 du(2:4) = du(2:4) + du(1)*vf
-                buf(nv*(k-1)+12+5*(b-1):nv*(k-1)+16+5*(b-1)) = du
-                buf(nv*(k-1)+52+3*(b-1):nv*(k-1)+54+3*(b-1)) = p%acc_dpbin(:,b) + p%acc_dmbin(b)*vf
+                buf(nv*(k-1)+jf+1+5*(b-1):nv*(k-1)+jf+5*b) = du
+                buf(nv*(k-1)+jp+1+3*(b-1):nv*(k-1)+jp+3*b) = p%acc_dpbin(:,b) + p%acc_dmbin(b)*vf
             end do
-            buf(nv*(k-1)+76:nv*k) = p%acc_jg
+            buf(nv*(k-1)+jj+1:nv*k) = p%acc_jg
             end associate
         end do
     end do
@@ -108,10 +111,10 @@ subroutine sub2_acc_handover()
         sub2_acchas(k)   = buf(nv*(k-1)+1) > 0.5D0
         sub2_accdm(k)    = buf(nv*(k-1)+2)
         sub2_accmdot(k)  = buf(nv*(k-1)+3)
-        sub2_accdmb(:,k) = buf(nv*(k-1)+4:nv*(k-1)+11)
-        sub2_accfb(:,:,k) = reshape(buf(nv*(k-1)+12:nv*(k-1)+51), (/5, 8/))
-        sub2_accdpb(:,:,k) = reshape(buf(nv*(k-1)+52:nv*(k-1)+75), (/3, 8/))
-        sub2_accjg(:,k)  = buf(nv*(k-1)+76:nv*k)
+        sub2_accdmb(:,k) = buf(nv*(k-1)+4:nv*(k-1)+3+nb)
+        sub2_accfb(:,:,k) = reshape(buf(nv*(k-1)+jf+1:nv*(k-1)+jp), (/5, nb/))
+        sub2_accdpb(:,:,k) = reshape(buf(nv*(k-1)+jp+1:nv*(k-1)+jj), (/3, nb/))
+        sub2_accjg(:,k)  = buf(nv*(k-1)+jj+1:nv*k)
         call sub2_acc_points(sub2_sinkarray(k)%sink_pos, sub2_accxb(:,:,k))
     end do
     deallocate(buf)
@@ -157,60 +160,62 @@ end subroutine sub2_acc_take
 !################################################################
 !################################################################
 !################################################################
-!! Offset (from the sink, per dimension) of the RAMSES finest-cell face that lies
-!! inside the grid box [x_s - L/2, x_s + L/2) (L = finest cell size): the face below
-!! or above the sink, in (-L/2, L/2]. RAMSES cell faces are at multiples of L
-!! (positions from 0, icoarse_min = 0).
-subroutine sub2_acc_face(xs, face)
-    use sub2_commons
-    implicit none
-
-    real(sub2_dp), dimension(1:3), intent(in)  :: xs
-    real(sub2_dp), dimension(1:3), intent(out) :: face
-    integer :: d
-    real(sub2_dp) :: l, fl
-
-    l = sub2_info%boxlen
-    do d=1, 3
-        fl = floor(xs(d)/l)*l - xs(d)            !! lower face of the host cell, in (-L, 0]
-        if(fl > -0.5D0*l) then
-            face(d) = fl
-        else
-            face(d) = fl + l
-        end if
-    end do
-
-end subroutine sub2_acc_face
-!################################################################
-!################################################################
-!################################################################
-!################################################################
-!! Point inside each RAMSES finest cell b (b = 1 + s1 + 2 s2 + 4 s3, see acc_dmbin)
-!! overlapped by the grid box of a sink at xs: the middle of the part of the box on
-!! that side of the face (sub2_acc_face), in code units.
+!! Point inside each RAMSES cell b (bins sub2_bin of the box lattice, sub2_box_lattice)
+!! that the grid box of a sink at xs overlaps: the middle of the part of the box in that
+!! cell, in code units (the cell centre for a bin outside the box).
 subroutine sub2_acc_points(xs, pts)
     use sub2_commons
     implicit none
 
     real(sub2_dp), dimension(1:3), intent(in)  :: xs
-    real(sub2_dp), dimension(1:3,1:8), intent(out) :: pts
-    integer :: b, d
-    real(sub2_dp) :: hl
-    real(sub2_dp), dimension(1:3) :: face
+    real(sub2_dp), dimension(1:3,1:sub2_nbin), intent(out) :: pts
+    integer :: b, d, r
+    integer, dimension(1:3) :: o
+    real(sub2_dp) :: hl, l, lo, hi
+    real(sub2_dp), dimension(1:sub2_npl,1:3) :: pf
 
     hl = 0.5D0*sub2_info%boxlen
-    call sub2_acc_face(xs, face)
-    do b=1, 8
+    l  = sub2_info%lcell
+    call sub2_box_lattice(xs, o, pf)
+    do b=1, sub2_nbin
         do d=1, 3
-            if(btest(b-1, d-1)) then
-                pts(d,b) = xs(d) + 0.5D0*(face(d) + hl)
+            r  = sub2_binr(b, d)
+            lo = -hl
+            if(r >= 1) lo = pf(r,d)
+            hi = hl
+            if(r < sub2_npl) hi = min(pf(r+1,d), hl)
+            if(lo < hi) then
+                pts(d,b) = xs(d) + 0.5D0*(lo + hi)
             else
-                pts(d,b) = xs(d) + 0.5D0*(face(d) - hl)
+                pts(d,b) = (dble(o(d) + r) + 0.5D0)*l
             end if
         end do
     end do
 
 end subroutine sub2_acc_points
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! Bin (sub2_bin) of the RAMSES cell that holds the interior cell key of grid sind, from
+!! the faces of the host box lattice set by sub2_sync_setup at the start of the fine step
+!! (pface; the host, also while a satellite is swapped in)
+integer function sub2_keybin(sind, key)
+    use sub2_commons
+    implicit none
+
+    integer, intent(in) :: sind, key
+    real(sub2_dp) :: hl, dx
+
+    hl = 0.5D0*sub2_info%boxlen
+    dx = sub2_info%dx
+    associate(pf => sub2_array(sind)%pface)
+    sub2_keybin = sub2_bin((/ sub2_rof((dble(sub2_key1tox(key)) - 0.5D0)*dx - hl, pf(:,1)), &
+        &                     sub2_rof((dble(sub2_key1toy(key)) - 0.5D0)*dx - hl, pf(:,2)), &
+        &                     sub2_rof((dble(sub2_key1toz(key)) - 0.5D0)*dx - hl, pf(:,3)) /))
+    end associate
+
+end function sub2_keybin
 !################################################################
 !################################################################
 !################################################################
@@ -234,14 +239,15 @@ end function sub2_sink_entry
 !################################################################
 !################################################################
 !################################################################
-!! Active mode, start of a fine step (sub2_fine_update): the RAMSES finest-cell face
-!! inside the box of grid i per dimension (pface, pidx) and zero accumulators.
+!! Active mode, start of a fine step (sub2_fine_update): the RAMSES cell faces (SUB2
+!! level) inside the box of grid i per dimension (pface, pidx) and zero accumulators.
 subroutine sub2_sync_setup(i)
     use sub2_commons
     implicit none
 
     integer, intent(in) :: i
-    integer :: k, d, ii
+    integer :: k, d, ii, m
+    integer, dimension(1:3) :: o
     integer, external :: sub2_sink_entry
     real(sub2_dp) :: hl
 
@@ -249,15 +255,18 @@ subroutine sub2_sync_setup(i)
     g%pflux  = 0.0D0
     g%pstate = 0.0D0
     g%pidx   = 0
+    g%pface  = huge(1.0D0)
     k = sub2_sink_entry(i)
     if(k == 0) return
-    call sub2_acc_face(sub2_sinkarray(k)%sink_pos, g%pface)
+    call sub2_box_lattice(sub2_sinkarray(k)%sink_pos, o, g%pface)
     hl = 0.5D0*sub2_info%boxlen
     do d=1, 3
-        do ii=1, sub2_nn
-            if((dble(ii) - 0.5D0)*sub2_info%dx - hl < g%pface(d)) g%pidx(d) = ii
+        do m=1, sub2_npl
+            do ii=1, sub2_nn
+                if((dble(ii) - 0.5D0)*sub2_info%dx - hl < g%pface(m,d)) g%pidx(m,d) = ii
+            end do
+            if(g%pidx(m,d) >= sub2_nn) g%pidx(m,d) = 0
         end do
-        if(g%pidx(d) >= sub2_nn) g%pidx(d) = 0
     end do
     end associate
 
@@ -286,15 +295,17 @@ subroutine sub2_sync_collect()
 #endif
     implicit none
 
-    integer, parameter :: nv = 1 + 6*sub2_npair + 48   !! has, fs(1:5,p), count(p), st(1:6,b)
-    integer, parameter :: ns = 1 + 6*sub2_npair        !! offset of st
-    integer :: i, k, n, d, e1, e2, l, p, ng, key, b1, b2, ic, cnt1, cnt2, b
+    integer, parameter :: nl = sub2_nl, nb = sub2_nbin
+    integer, parameter :: nv = 1 + 6*sub2_npair + 6*nb   !! has, fs(1:5,p), count(p), st(1:6,b)
+    integer, parameter :: ns = 1 + 6*sub2_npair          !! offset of st
+    integer :: i, k, n, d, e1, e2, l, m, p, ng, key, ic, cnt1, cnt2, b, r1, r2
     integer, dimension(1:sub2_nn,1:3) :: lb
-    real(sub2_dp), dimension(1:5,1:8) :: sb
+    real(sub2_dp), dimension(1:5,1:nb) :: sb
     real(sub2_dp), dimension(1:5) :: h
     integer, dimension(1:3) :: o, gi, ii, li, lg, lw
+    integer, dimension(0:nl-1,1:3) :: nside
     integer, external :: sub2_sink_entry
-    real(sub2_dp) :: hl, dx, bl, sgn
+    real(sub2_dp) :: hl, dx, lc, sgn
     real(sub2_dp), dimension(1:3) :: vf, xs, xg, xi
     real(sub2_dp), dimension(1:5) :: fl, st
     real(sub2_dp), dimension(:), allocatable :: buf
@@ -306,8 +317,8 @@ subroutine sub2_sync_collect()
     n = sub2_ramparam%nsink
     sub2_synn = n
     if(n == 0) return
-    bl = sub2_info%boxlen
-    hl = 0.5D0*bl
+    hl = 0.5D0*sub2_info%boxlen
+    lc = sub2_info%lcell
     dx = sub2_info%dx
 
     allocate(buf(1:nv*n))
@@ -320,9 +331,18 @@ subroutine sub2_sync_collect()
         xs = sub2_sinkarray(k)%sink_pos
         vf = g%vframe
         do d=1, 3
-            o(d) = floor((xs(d) - hl)/bl)
+            o(d) = floor((xs(d) - hl)/lc)
         end do
         buf(nv*(k-1)+1) = 1.0D0
+        !! lattice index of every interior index per dimension (cell centres)
+        do d=1, 3
+            do ic=1, sub2_nn
+                lb(ic,d) = min(max(sub2_rof((dble(ic) - 0.5D0)*dx - hl, g%pface(:,d)), 0), nl-1)
+            end do
+            do r1=0, nl-1
+                nside(r1,d) = count(lb(:,d) == r1)
+            end do
+        end do
 
         !! box faces: ghost and interior cell in different RAMSES cells
         do ng=1, sub2_nghost
@@ -342,8 +362,8 @@ subroutine sub2_sync_collect()
             do l=1, 3
                 xg(l) = xs(l) + (dble(gi(l)) - 0.5D0)*dx - hl
                 xi(l) = xs(l) + (dble(ii(l)) - 0.5D0)*dx - hl
-                lg(l) = floor(xg(l)/bl) - o(l)
-                li(l) = floor(xi(l)/bl) - o(l)
+                lg(l) = floor(xg(l)/lc) - o(l)
+                li(l) = floor(xi(l)/lc) - o(l)
             end do
             if(lg(d) == li(d)) cycle
             if(gi(d) > sub2_nn) then
@@ -356,58 +376,50 @@ subroutine sub2_sync_collect()
             call add_pair(lw, d, fl, st, 1)
         end do
 
-        !! plane of a RAMSES face inside the box, per lateral RAMSES cell
+        !! planes of the RAMSES faces inside the box (lattice m-1 | m along d), per lateral
+        !! RAMSES cell (r1, r2) along (e1, e2)
         do d=1, 3
-            if(g%pidx(d) < 1) cycle
             e1 = 1 + mod(d, 3)
             e2 = 1 + mod(d+1, 3)
-            do l=1, 4
-                b1 = mod(l-1, 2)
-                b2 = (l-1)/2
-                cnt1 = count_side(e1, b1)
-                cnt2 = count_side(e2, b2)
-                if(cnt1*cnt2 == 0) cycle
-                xi(d)  = xs(d) + (dble(g%pidx(d)) - 0.5D0)*dx - hl
-                xi(e1) = xs(e1) + 0.5D0*(g%pface(e1) + merge(hl, -hl, b1 == 1))
-                xi(e2) = xs(e2) + 0.5D0*(g%pface(e2) + merge(hl, -hl, b2 == 1))
-                do ic=1, 3
-                    lw(ic) = floor(xi(ic)/bl) - o(ic)
+            do m=1, sub2_npl
+                if(g%pidx(m,d) < 1) cycle
+                do l=1, nl*nl
+                    r1 = mod(l-1, nl)
+                    r2 = (l-1)/nl
+                    cnt1 = nside(r1,e1)
+                    cnt2 = nside(r2,e2)
+                    if(cnt1*cnt2 == 0) cycle
+                    lw(d)  = m - 1
+                    lw(e1) = r1
+                    lw(e2) = r2
+                    fl = g%pflux(1:5,l,m,d)
+                    st = g%pstate(1:5,l,m,d)
+                    call add_pair(lw, d, fl, st, cnt1*cnt2)
                 end do
-                fl = g%pflux(1:5,l,d)
-                st = g%pstate(1:5,l,d)
-                call add_pair(lw, d, fl, st, cnt1*cnt2)
             end do
         end do
 
-        !! restriction: grid gas per RAMSES cell b (lattice 0/1 per dimension), lab frame
+        !! restriction: grid gas per RAMSES cell b (bins of the box lattice), lab frame
         if(sub2_restrict) then
-            do d=1, 3
-                do ic=1, sub2_nn
-                    lb(ic,d) = min(max(floor((xs(d) + (dble(ic) - 0.5D0)*dx - hl)/bl) - o(d), 0), 1)
-                end do
-            end do
             sb = 0.0D0
             !$omp parallel do private(key,b,h) reduction(+:sb) schedule(static)
             do key=1, sub2_info%ntot
                 if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
                 if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
                 if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-                b = 1 + lb(sub2_key1tox(key),1) + 2*lb(sub2_key1toy(key),2) + 4*lb(sub2_key1toz(key),3)
+                b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
                 h = sub2_array(i)%hydro(key,1:5)
                 sb(:,b) = sb(:,b) + h
             end do
             !$omp end parallel do
-            do b=1, 8
+            do b=1, nb
                 h = sb(:,b)*dx**3
                 !! Galilean transform to the lab
                 h(5)   = h(5) + sum(h(2:4)*vf) + 0.5D0*h(1)*sum(vf**2)
                 h(2:4) = h(2:4) + h(1)*vf
                 buf(nv*(k-1)+ns+6*(b-1)+1:nv*(k-1)+ns+6*(b-1)+5) = h
-                b1 = 1
-                do d=1, 3
-                    b1 = b1*count(lb(:,d) == ibits(b-1, d-1, 1))
-                end do
-                buf(nv*(k-1)+ns+6*b) = dble(b1)*(dx/bl)**3
+                buf(nv*(k-1)+ns+6*b) = dble(nside(sub2_binr(b,1),1)*nside(sub2_binr(b,2),2)*nside(sub2_binr(b,3),3)) &
+                    & *(dx/lc)**3
             end do
         end if
         end associate
@@ -422,27 +434,17 @@ subroutine sub2_sync_collect()
         sub2_synid(k)  = sub2_sinkarray(k)%sink_id
         sub2_synhas(k) = buf(nv*(k-1)+1) > 0.5D0
         do d=1, 3
-            sub2_syno(d,k) = floor((sub2_sinkarray(k)%sink_pos(d) - hl)/bl)
+            sub2_syno(d,k) = floor((sub2_sinkarray(k)%sink_pos(d) - hl)/lc)
         end do
         do p=1, sub2_npair
             sub2_synfs(1:5,p,k) = buf(nv*(k-1)+1+5*(p-1)+1:nv*(k-1)+1+5*p)
-            sub2_syna(p,k)      = buf(nv*(k-1)+1+5*sub2_npair+p)*(dx/bl)**2
+            sub2_syna(p,k)      = buf(nv*(k-1)+1+5*sub2_npair+p)*(dx/lc)**2
         end do
-        if(sub2_restrict) sub2_synst(:,:,k) = reshape(buf(nv*(k-1)+ns+1:nv*k), (/6, 8/))
+        if(sub2_restrict) sub2_synst(:,:,k) = reshape(buf(nv*(k-1)+ns+1:nv*k), (/6, nb/))
     end do
     deallocate(buf)
 
 contains
-    !! number of interior indices on side b (0: below the RAMSES face, 1: above) along e
-    integer function count_side(e, b)
-        integer, intent(in) :: e, b
-        integer :: jj
-        count_side = 0
-        do jj=1, sub2_nn
-            if((((dble(jj) - 0.5D0)*dx - hl) >= sub2_array(i)%pface(e)) .eqv. (b == 1)) count_side = count_side + 1
-        end do
-    end function count_side
-
     !! add the +d transport fl (frame, through faces moving with the frame) and the
     !! face state st (frame) of nf SUB2 faces to the pair (lower cell lw, d) of entry k
     subroutine add_pair(lw, dd, fl, st, nf)
@@ -451,8 +453,8 @@ contains
         real(sub2_dp), dimension(1:5), intent(in) :: fl, st
         real(sub2_dp), dimension(1:5) :: fo, so
         integer :: pp, i0
-        if(any(lw < -1) .or. any(lw > 2)) return
-        pp = 1 + (lw(1)+1) + 4*(lw(2)+1) + 16*(lw(3)+1) + 64*(dd-1)
+        if(any(lw < -1) .or. any(lw > nl)) return
+        pp = sub2_slot(lw) + sub2_nslot*(dd-1)
         !! Galilean transform to the lab, faces moving with v_frame
         fo(1)   = fl(1)
         fo(2:4) = fl(2:4) + fl(1)*vf
@@ -490,15 +492,16 @@ subroutine sub2_src_apply(i)
     implicit none
 
     integer, intent(in) :: i
+    integer, parameter :: nb = sub2_nbin
     integer :: k, b, d, ic, key
     integer, dimension(1:sub2_nn,1:3) :: lb
     integer, dimension(1:3) :: o
-    real(sub2_dp) :: hl, bl, dx, vol, f, rho, ek, gam, smallp
+    real(sub2_dp) :: hl, lc, dx, vol, f, rho, ek, gam, smallp
     real(sub2_dp), dimension(1:3) :: xs, vf
     real(sub2_dp), dimension(1:5) :: du
-    real(sub2_dp), dimension(1:5,1:8) :: gb, tb
-    real(sub2_dp), dimension(1:3,1:8) :: dv
-    real(sub2_dp), dimension(1:8) :: s, kb, qb
+    real(sub2_dp), dimension(1:5,1:nb) :: gb, tb
+    real(sub2_dp), dimension(1:3,1:nb) :: dv
+    real(sub2_dp), dimension(1:nb) :: s, kb, qb
 
     associate(g => sub2_array(i))
     do k=1, sub2_synn
@@ -507,8 +510,8 @@ subroutine sub2_src_apply(i)
     if(k > sub2_synn) return
     if(all(sub2_srcdu(:,:,k) == 0.0D0)) return
 
-    bl  = sub2_info%boxlen
-    hl  = 0.5D0*bl
+    hl  = 0.5D0*sub2_info%boxlen
+    lc  = sub2_info%lcell
     dx  = sub2_info%dx
     vol = dx**3
     gam = sub2_ramparam%gamma
@@ -518,7 +521,7 @@ subroutine sub2_src_apply(i)
     o  = sub2_syno(:,k)
     do d=1, 3
         do ic=1, sub2_nn
-            lb(ic,d) = min(max(floor((xs(d) + (dble(ic) - 0.5D0)*dx - hl)/bl) - o(d), 0), 1)
+            lb(ic,d) = min(max(floor((xs(d) + (dble(ic) - 0.5D0)*dx - hl)/lc) - o(d), 0), sub2_nl-1)
         end do
     end do
 
@@ -529,7 +532,7 @@ subroutine sub2_src_apply(i)
         if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
         if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
         if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-        b = 1 + lb(sub2_key1tox(key),1) + 2*lb(sub2_key1toy(key),2) + 4*lb(sub2_key1toz(key),3)
+        b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
         gb(:,b) = gb(:,b) + g%hydro(key,1:5)
     end do
     !$omp end parallel do
@@ -539,7 +542,7 @@ subroutine sub2_src_apply(i)
     tb = 0.0D0
     s  = 1.0D0
     dv = 0.0D0
-    do b=1, 8
+    do b=1, nb
         f  = sub2_synst(6,b,k)
         du = sub2_srcdu(:,b,k)
         if(f <= 0.0D0 .or. gb(1,b) <= 0.0D0 .or. all(du == 0.0D0)) cycle
@@ -566,7 +569,7 @@ subroutine sub2_src_apply(i)
         if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
         if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
         if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-        b = 1 + lb(sub2_key1tox(key),1) + 2*lb(sub2_key1toy(key),2) + 4*lb(sub2_key1toz(key),3)
+        b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
         if(s(b) == 1.0D0 .and. all(tb(:,b) == 0.0D0)) cycle
         g%hydro(key,1:5) = g%hydro(key,1:5)*s(b)
         rho = g%hydro(key,1)
@@ -577,7 +580,7 @@ subroutine sub2_src_apply(i)
     !$omp end parallel do
 
     !! pass 2: the rest of the energy as heat per mass
-    do b=1, 8
+    do b=1, nb
         qb(b) = 0.0D0
         if(all(tb(:,b) == 0.0D0)) cycle
         qb(b) = (tb(5,b) - (s(b) - 1.0D0)*gb(5,b) - kb(b)*vol)/(s(b)*gb(1,b))
@@ -587,7 +590,7 @@ subroutine sub2_src_apply(i)
         if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
         if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
         if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-        b = 1 + lb(sub2_key1tox(key),1) + 2*lb(sub2_key1toy(key),2) + 4*lb(sub2_key1toz(key),3)
+        b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
         if(all(tb(:,b) == 0.0D0)) cycle
         rho = g%hydro(key,1)
         g%hydro(key,5) = g%hydro(key,5) + rho*qb(b)

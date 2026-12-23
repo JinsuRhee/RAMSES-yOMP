@@ -98,7 +98,7 @@ subroutine sub2_restart_read()
                 nsat_f = 0
             end if
             if(nsat_f > 0) then
-                allocate(sbuf(1:97, 1:nsat_f), lbuf(1:2*nsat_f))
+                allocate(sbuf(1:sub2_nptv, 1:nsat_f), lbuf(1:2*nsat_f))
                 read(ilun) sub2_satid(1:nsat_f), sub2_sathost(1:nsat_f)
                 read(ilun) sub2_satx(:,1:nsat_f), sub2_satv(:,1:nsat_f), sub2_satfb(:,1:nsat_f)
                 read(ilun) lbuf
@@ -201,9 +201,17 @@ subroutine sub2_restart_read()
                 call sub2_cleanstop()
             end if
             if(abs(boxlen_f - sub2_info%boxlen) > 1.0D-10*sub2_info%boxlen) then
-                call sub2_log('grid box length differs from the restart file (lmax / boxlen changed?)', &
-                    & 'sub2_restart_read')
-                call sub2_cleanstop()
+                !! cosmological run: the file holds the box of the last remap (sub2_box_remap),
+                !! larger than the one of this aexp; take it, the next coarse step remaps
+                if(sub2_ramparam%aexp < 1.0D0 .and. boxlen_f > sub2_info%boxlen .and. &
+                 & boxlen_f < 2.0D0*sub2_info%boxlen) then
+                    sub2_box_aexp = sub2_box_aexp*sub2_info%boxlen/boxlen_f
+                    call sub2_box_scale(boxlen_f/sub2_info%boxlen)
+                else
+                    call sub2_log('grid box length differs from the restart file (lmax / boxlen / '// &
+                        & 'sub2_box_factor changed?)', 'sub2_restart_read')
+                    call sub2_cleanstop()
+                end if
             end if
 
             do igrid=1, ngrid_old
@@ -287,7 +295,7 @@ subroutine sub2_restart_read()
 #endif
         sub2_nsat = nsat_f
         if(sub2_nsat > 0) then
-            if(.not. allocated(sbuf)) allocate(sbuf(1:97, 1:sub2_nsat))
+            if(.not. allocated(sbuf)) allocate(sbuf(1:sub2_nptv, 1:sub2_nsat))
 #ifndef WITHOUTMPI
             call MPI_BCAST(sub2_satid, sub2_nsat, MPI_INTEGER, 0, MPI_COMM_WORLD, info)
             call MPI_BCAST(sub2_sathost, sub2_nsat, MPI_INTEGER, 0, MPI_COMM_WORLD, info)
@@ -297,7 +305,7 @@ subroutine sub2_restart_read()
             call MPI_BCAST(sub2_satin, sub2_nsat, MPI_LOGICAL, 0, MPI_COMM_WORLD, info)
             call MPI_BCAST(sub2_satinp, sub2_nsat, MPI_LOGICAL, 0, MPI_COMM_WORLD, info)
             call MPI_BCAST(sub2_satdp, 3*sub2_nsat, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
-            call MPI_BCAST(sbuf, 97*sub2_nsat, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
+            call MPI_BCAST(sbuf, sub2_nptv*sub2_nsat, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, info)
 #endif
             do j=1, sub2_nsat
                 call sub2_pt_unpack(sbuf(:,j), sub2_satst(j))
@@ -364,7 +372,7 @@ end subroutine sub2_restart_read
 !!                                        sub2_sync_cells (npend, nvar, pendi,
 !!                                        pendu); nbody satellites (nsat, then
 !!                                        id/host, orbit/stored feedback, in
-!!                                        flags, Poisson offset, 97-number
+!!                                        flags, Poisson offset, sub2_nptv-number
 !!                                        state; nsat = 0 without nbody)
 !!
 !!   Format: unformatted sequential (same as RAMSES outputs). Grid records
@@ -412,10 +420,10 @@ subroutine sub2_restart_write(filedir, nchar)
             write(ilun) 0, 0
         end if
 
-        !! nbody satellites (state of 97 numbers, sub2_pt_pack)
+        !! nbody satellites (state of sub2_nptv numbers, sub2_pt_pack)
         if(sub2_mrg_mode == sub2_mrg_nbody .and. sub2_nsat > 0) then
             write(ilun) sub2_nsat
-            allocate(sbuf(1:97, 1:sub2_nsat))
+            allocate(sbuf(1:sub2_nptv, 1:sub2_nsat))
             do i=1, sub2_nsat
                 call sub2_pt_pack(sub2_satst(i), sbuf(:,i))
             end do

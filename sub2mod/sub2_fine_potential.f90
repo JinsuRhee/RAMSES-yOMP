@@ -200,13 +200,13 @@ subroutine sub2_poisson(sind)
         sub2_rhop_n   = sub2_nfine
         !$omp end single
         if(sub2_rhop_new) then
-            bl = sub2_info%boxlen
-            hl = 0.5D0*bl
+            bl = sub2_info%lcell                  !! RAMSES cell (SUB2 level)
+            hl = 0.5D0*sub2_info%boxlen           !! half box
             xs = sub2_sinkarray(k)%sink_pos
             do d=1, 3
                 do ic=1, sub2_nn
                     lb(ic,d) = min(max(floor((xs(d) + (dble(ic) - 0.5D0)*sub2_info%dx - hl)/bl) &
-                        & - floor((xs(d) - hl)/bl), 0), 1)
+                        & - floor((xs(d) - hl)/bl), 0), sub2_nl-1)
                 end do
             end do
             !$omp do schedule(static) private(b)
@@ -215,7 +215,7 @@ subroutine sub2_poisson(sind)
                 if(sub2_key1tox(key) < 1 .or. sub2_key1tox(key) > sub2_nn) cycle
                 if(sub2_key1toy(key) < 1 .or. sub2_key1toy(key) > sub2_nn) cycle
                 if(sub2_key1toz(key) < 1 .or. sub2_key1toz(key) > sub2_nn) cycle
-                b = 1 + lb(sub2_key1tox(key),1) + 2*lb(sub2_key1toy(key),2) + 4*lb(sub2_key1toz(key),3)
+                b = sub2_bin((/lb(sub2_key1tox(key),1), lb(sub2_key1toy(key),2), lb(sub2_key1toz(key),3)/))
                 sub2_rhop(key) = sub2_pden(b,k)
             end do
             !$omp end do

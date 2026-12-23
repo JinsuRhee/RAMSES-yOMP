@@ -421,18 +421,18 @@ subroutine sub2_get_bccells()
     period   = (/nx == 1, ny == 1, nz == 1/)
     nstack   = 8*(nlevelmax + 2)
 
-    !! Half width of the box: grid + one ghost layer (+ interpolation stencils)
-    !! in the active dims, 0 in the inactive dims
-    lfine  = sub2_info%boxlen
+    !! Half width of the region: half box + one ghost layer (+ interpolation stencils of
+    !! RAMSES cells of the SUB2 level) in the active dims, 0 in the inactive dims
+    lfine  = sub2_info%lcell
     lsplit = (sub2_bc_mode == sub2_bc_live2 .or. sub2_bc_mode == sub2_bc_live3 .or. sub2_bc_issplit)
     hb = 0.0D0
     select case(sub2_bc_mode)
     case(sub2_bc_live2, sub2_bc_split2, sub2_bc_sink2, sub2_bc_mass2)
-        hb(1:sub2_ndim) = 2.0D0*lfine + sub2_info%dx
+        hb(1:sub2_ndim) = 0.5D0*sub2_info%boxlen + 1.5D0*lfine + sub2_info%dx
     case(sub2_bc_live3, sub2_bc_split3, sub2_bc_sink3, sub2_bc_mass3)
-        hb(1:sub2_ndim) = 2.5D0*lfine + sub2_info%dx
+        hb(1:sub2_ndim) = 0.5D0*sub2_info%boxlen + 2.0D0*lfine + sub2_info%dx
     case default
-        hb(1:sub2_ndim) = 0.5D0*lfine + sub2_info%dx
+        hb(1:sub2_ndim) = 0.5D0*sub2_info%boxlen + sub2_info%dx
     end select
 
     !! Periodic images of the box must not overlap (else a cell is found twice)
@@ -937,8 +937,10 @@ subroutine sub2_get_pdens()
 #endif
     implicit none
 
+    integer, parameter :: nb = sub2_nbin
     integer :: k, b, d, s, js
     integer, dimension(1:nvector) :: ci, cl
+    integer, dimension(1:3) :: o
     real(dp), dimension(1:nvector,1:3) :: xpos
     real(dp), dimension(1:3) :: xs, xr, ds
     real(dp) :: bl, hl, vol, dcl, dsat
@@ -954,21 +956,26 @@ subroutine sub2_get_pdens()
     sub2_pcld = 0.0D0
     if(nsink == 0) return
     if(.not. allocated(rho)) return
-    bl  = sub2_info%boxlen
-    hl  = 0.5D0*bl
+    bl  = sub2_info%lcell                     !! RAMSES cell (SUB2 level)
+    hl  = 0.5D0*sub2_info%boxlen              !! half box
     vol = bl**3
-    allocate(buf(1:16*nsink))
+    allocate(buf(1:2*nb*nsink))
     buf = 0.0D0
     do k=1, nsink
         xs = xsink(k,1:3)
-        do b=1, 8
+        do d=1, 3
+            o(d) = floor((xs(d) - hl)/bl)
+        end do
+        do b=1, nb
             do d=1, 3
-                xpos(1,d) = (dble(floor((xs(d) - hl)/bl) + ibits(b-1, d-1, 1)) + 0.5D0)*bl
+                xpos(1,d) = (dble(o(d) + sub2_binr(b, d)) + 0.5D0)*bl
             end do
+            !! a cell of the lattice the box does not reach: none
+            if(any(xpos(1,1:3) - 0.5D0*bl >= xs + hl)) cycle
             xr = xpos(1,1:3) - xs
             xpos(1,1:3) = modulo(xpos(1,1:3), boxlen)
             call get_cell_index(ci, cl, xpos, nlevelmax, 1)
-            if(cpu_map(ci(1)) /= myid .or. cl(1) /= nlevelmax) cycle
+            if(cpu_map(ci(1)) /= myid .or. cl(1) /= sub2_lev) cycle
             dcl = sub2_cloud_mass(sub2_sinkarray(k)%sink_mass, xr)/vol
             !! nbody satellites inside this box: the grid has them as points (sub2_poisson)
             dsat = 0.0D0
@@ -980,19 +987,19 @@ subroutine sub2_get_pdens()
                 ds = ds - boxlen*nint(ds/boxlen)
                 dsat = dsat + sub2_cloud_mass(sub2_sinkarray(js)%sink_mass, xr - ds)/vol
             end do
-            buf(16*(k-1)+b)   = max(rho(ci(1)) - uold(ci(1),1) - dcl - dsat, 0.0D0)
-            buf(16*(k-1)+8+b) = dcl
+            buf(2*nb*(k-1)+b)    = max(rho(ci(1)) - uold(ci(1),1) - dcl - dsat, 0.0D0)
+            buf(2*nb*(k-1)+nb+b) = dcl
         end do
     end do
 #ifndef WITHOUTMPI
-    allocate(buf_all(1:16*nsink))
-    call MPI_ALLREDUCE(buf, buf_all, 16*nsink, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, info)
+    allocate(buf_all(1:2*nb*nsink))
+    call MPI_ALLREDUCE(buf, buf_all, 2*nb*nsink, MPI_DOUBLE_PRECISION, MPI_SUM, MPI_COMM_WORLD, info)
     buf = buf_all
     deallocate(buf_all)
 #endif
     do k=1, nsink
-        sub2_pden(:,k) = buf(16*(k-1)+1:16*(k-1)+8)
-        sub2_pcld(:,k) = buf(16*(k-1)+9:16*k)
+        sub2_pden(:,k) = buf(2*nb*(k-1)+1:2*nb*(k-1)+nb)
+        sub2_pcld(:,k) = buf(2*nb*(k-1)+nb+1:2*nb*k)
     end do
     deallocate(buf)
 
@@ -1003,7 +1010,7 @@ end subroutine sub2_get_pdens
 !################################################################
 !! RAMSES acceleration field f without the external analytic part (force_fine adds it
 !! for gravity_type < 0; removed per cell as in sub2_get_bccells) at the positions
-!! x(:,1:n), CIC on the finest cells (as move_fine / synchro_fine for the central cloud
+!! x(:,1:n), CIC on the cells of the SUB2 level (as move_fine / synchro_fine for the central cloud
 !! particle); a leaf cell coarser than the finest level gives its own f. The caller adds
 !! the external part at x itself (CIC of a cusp at a cell centre would halve it).
 !! The cells live on the rank of their domain: each rank adds its own, one
@@ -1030,7 +1037,7 @@ subroutine sub2_get_fsat(n, x, fs)
 #endif
     fs = 0.0D0
     if(n < 1 .or. .not. allocated(f)) return
-    bl = sub2_info%boxlen
+    bl = sub2_info%lcell                      !! CIC on the RAMSES cells of the SUB2 level
     hl = 0.5D0*bl
     do k=1, n
         do b=1, 8
@@ -1152,7 +1159,7 @@ subroutine sub2_df_measure()
     if(nsink == 0) return
     if(.not. allocated(numbl) .or. .not. allocated(active)) return
     !! bins in comoving code length (xp), from the finest cell = SUB2 box (sub2_df_accel)
-    dxmin = sub2_info%boxlen
+    dxmin = sub2_info%lcell
     r0    = 0.05D0*dxmin
     rmax  = sub2_df_rmax*dxmin
     dl    = log(rmax/r0)/dble(sub2_dfnb - 1)
@@ -1260,3 +1267,95 @@ integer function sub2_sink_role(isink)
     if(.not. sub2_on .or. isink < 1) return
     if(sub2_smbh) sub2_sink_role = sub2_role_smbh     !! kind: SMBH (the only one for now)
 end function sub2_sink_role
+!!
+!!=================================================================================
+!! SUB2 level (sub2_coarse, every coarse step): sub2_lev = the deepest RAMSES level
+!! that has grids (sink_refine keeps the sinks there), L = sub2_info%lcell its cell.
+!! In cosmological runs the levels open as aexp grows (and nlevelsheld holds them),
+!! so sub2_lev may be below nlevelmax. On a change:
+!!   - the pending transfers (lattice index of the old level) move to the new one:
+!!     one level finer, a face splits into 4 child faces (D/4 each); one level coarser,
+!!     a face between two children of one parent is dropped (inside the parent cell),
+!!     the others go to the parent face;
+!!   - the source marks (sub2_src, per bin) are reset.
+!! B/L < sub2_nl - 1 = 2 must hold (at most 3 cells per axis overlap a box): stop otherwise.
+!!=================================================================================
+subroutine sub2_level_update()
+    use amr_commons, only: levelmin, nlevelmax, numbtot
+    use sub2_commons
+    implicit none
+    integer :: lnew, lold, n, m, i, j, d, d1, d2, np
+    integer, dimension(:,:), allocatable :: pi
+    real(sub2_dp), dimension(:,:), allocatable :: pu
+
+    lnew = nlevelmax
+    if(allocated(numbtot)) then
+        lnew = levelmin
+        do n=levelmin+1, nlevelmax
+            if(numbtot(1,n) > 0) lnew = n
+        end do
+    end if
+    lold = sub2_lev
+    if(lnew /= lold .and. lold > 0) then
+        if(sub2_ramparam%myid == 1) write(*,'(a,i3,a,i3)') ' SUBSUB sub2_level_update: SUB2 level', lold, ' ->', lnew
+        do while(lold /= lnew)
+            if(sub2_npend > 0) then
+                np = sub2_npend
+                if(lnew > lold) then
+                    allocate(pi(1:4,1:4*np), pu(1:size(sub2_pendu,1),1:4*np))
+                    m = 0
+                    do n=1, np
+                        d = sub2_pendi(4,n)
+                        d1 = 1 + mod(d,3)
+                        d2 = 1 + mod(d+1,3)
+                        do j=0, 1
+                            do i=0, 1
+                                m = m + 1
+                                pi(1:3,m) = 2*sub2_pendi(1:3,n)
+                                pi(d,m)  = pi(d,m) + 1             !! lower child at the face
+                                pi(d1,m) = pi(d1,m) + i
+                                pi(d2,m) = pi(d2,m) + j
+                                pi(4,m)  = d
+                                pu(:,m)  = 0.25D0*sub2_pendu(:,n)
+                            end do
+                        end do
+                    end do
+                    lold = lold + 1
+                else
+                    allocate(pi(1:4,1:np), pu(1:size(sub2_pendu,1),1:np))
+                    m = 0
+                    do n=1, np
+                        d = sub2_pendi(4,n)
+                        if(mod(sub2_pendi(d,n),2) == 0) cycle        !! inside the parent
+                        m = m + 1
+                        pi(1:3,m) = sub2_pendi(1:3,n)/2
+                        pi(4,m)   = d
+                        pu(:,m)   = sub2_pendu(:,n)
+                    end do
+                    lold = lold - 1
+                end if
+                deallocate(sub2_pendi, sub2_pendu)
+                allocate(sub2_pendi(1:4,1:max(m,1)), sub2_pendu(1:size(pu,1),1:max(m,1)))
+                sub2_pendi(:,1:m) = pi(:,1:m)
+                sub2_pendu(:,1:m) = pu(:,1:m)
+                sub2_npend = m
+                deallocate(pi, pu)
+            else
+                lold = lnew
+            end if
+        end do
+        sub2_srcon = .false.
+        if(allocated(sub2_srcmk)) sub2_srcmk = 0.0D0
+    end if
+    sub2_lev = lnew
+    sub2_info%lcell = sub2_ramparam%scale*0.5D0**sub2_lev
+    if(sub2_info%boxlen >= dble(sub2_nl - 1)*sub2_info%lcell*(1.0D0 - 1.0D-12)) then
+        if(sub2_ramparam%myid == 1) then
+            write(*,'(a,i3,a,es12.4,a,es12.4)') ' SUBSUB sub2_level_update: level', sub2_lev, '  box', &
+                & sub2_info%boxlen, '  cell', sub2_info%lcell
+            call sub2_log('grid box >= 2 RAMSES cells of the SUB2 level (sub2_box_factor too large, '// &
+                & 'or the level is not refined yet)', 'sub2_level_update')
+        end if
+        call sub2_cleanstop()
+    end if
+end subroutine sub2_level_update

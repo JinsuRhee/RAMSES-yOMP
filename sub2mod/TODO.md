@@ -186,6 +186,16 @@ references). Updated 2026-12-21.
 - `sink_refine` is required. Open cases:
   - a sink formed on a coarser level;
   - `levelhold`.
+- Box B = dx_min (fixed physical length), SUB2 level `sub2_lev` = deepest existing level
+  (2026-12-23; `sub2_level_update`, `sub2_box_remap`). Still open:
+  - the cosmological remap (`sub2_box_remap`) and the pending-transfer conversion on a
+    level change are not tested in a run yet (cosmo test needed);
+  - `sub2_lev` is set once per coarse step: a level that opens inside a coarse step is
+    taken at the next one (the box cells are refined meanwhile and skipped as not at
+    `sub2_lev`);
+  - while the deep levels are not refined yet (start of a run) B/L is small and SUB2 runs
+    on the coarse level;
+  - B > L (`sub2_box_factor` > 1) needs a conservation check over a longer run.
 - The ghosts are extrapolated in time, not interpolated. A change of the finest level
   within a coarse step could integrate part of the time twice or skip it.
 - No speed cap for very fast boundary states.

@@ -33,7 +33,7 @@ subroutine sub2_df_accel(m, x, v, ih, lsat, dt, a)
     !! finest RAMSES cell = SUB2 box (comoving code length, like the positions; the sink
     !! dx_min of RAMSES, scale 0.5**(lmax - nlevelsheld)/aexp, is larger by 2**nlevelsheld/aexp
     !! in cosmo runs and is not the PM resolution)
-    dxmin = sub2_info%boxlen
+    dxmin = sub2_info%lcell
     mh    = sub2_sinkarray(ih)%sink_mass
     rsh   = 0.0D0
     if(lsat) then

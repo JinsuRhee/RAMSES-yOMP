@@ -70,7 +70,7 @@ subroutine sub2_godunov(sind, dt)
     integer, dimension(1:3) :: str, lo, hi, idx
     real(sub2_dp) :: gam, gm1, smallr, smallp, dx, c, area, dtdx, efloor, ekin, eint, vesc, vmax
     logical :: lflux, lpfix, lecons, lsync
-    integer :: ip, e1, e2, a1, a2, l, ii(1:3)   !! active mode: plane accumulation
+    integer :: ip, mp, e1, e2, a1, a2, l, ii(1:3)   !! active mode: plane accumulation
     real(sub2_dp) :: fl1, fr1, dl, dr, facl, facr
     !! row buffers (thread-private: locals of a routine called in the parallel region)
     real(sub2_dp), dimension(1:sub2_nn+1, 1:5) :: ql, qr, fr
@@ -419,27 +419,28 @@ subroutine sub2_godunov(sind, dt)
         end do
         !$omp end do
 
-        !! active mode: flux and face state through the RAMSES cell face inside the box
-        !! (plane between the interior indices pidx(d) and pidx(d)+1), per lateral cell
+        !! active mode: flux and face state through the RAMSES cell faces inside the box
+        !! (plane m between the interior indices pidx(m,d) and pidx(m,d)+1), per lateral
+        !! RAMSES cell l = 1 + r_e1 + nl r_e2
         if(lsync) then
             !$omp single
-            ip = sub2_array(sind)%pidx(d)
-            if(ip >= 1 .and. ip < nn) then
-                e1 = 1 + mod(d, 3)
-                e2 = 1 + mod(d+1, 3)
+            e1 = 1 + mod(d, 3)
+            e2 = 1 + mod(d+1, 3)
+            do mp=1, sub2_npl
+                ip = sub2_array(sind)%pidx(mp,d)
+                if(ip < 1 .or. ip >= nn) cycle
                 do a2=1, nn
                     do a1=1, nn
                         ii(d) = ip + 1;  ii(e1) = a1;  ii(e2) = a2
                         key = sub2_keynto1(ii(1), ii(2), ii(3))
-                        l = 1
-                        if((dble(a1) - 0.5D0)*dx - 0.5D0*sub2_info%boxlen >= sub2_array(sind)%pface(e1)) l = l + 1
-                        if((dble(a2) - 0.5D0)*dx - 0.5D0*sub2_info%boxlen >= sub2_array(sind)%pface(e2)) l = l + 2
-                        sub2_array(sind)%pflux(1:nv,l,d)  = sub2_array(sind)%pflux(1:nv,l,d) + f(key,1:nv)*dt*area
-                        sub2_array(sind)%pstate(1:nv,l,d) = sub2_array(sind)%pstate(1:nv,l,d) &
+                        l = 1 + sub2_rof((dble(a1) - 0.5D0)*dx - 0.5D0*sub2_info%boxlen, sub2_array(sind)%pface(:,e1)) &
+                          & + sub2_nl*sub2_rof((dble(a2) - 0.5D0)*dx - 0.5D0*sub2_info%boxlen, sub2_array(sind)%pface(:,e2))
+                        sub2_array(sind)%pflux(1:nv,l,mp,d)  = sub2_array(sind)%pflux(1:nv,l,mp,d) + f(key,1:nv)*dt*area
+                        sub2_array(sind)%pstate(1:nv,l,mp,d) = sub2_array(sind)%pstate(1:nv,l,mp,d) &
                             & + 0.5D0*(h(key-s,1:nv) + h(key,1:nv))*dt*area
                     end do
                 end do
-            end if
+            end do
             !$omp end single
         end if
 

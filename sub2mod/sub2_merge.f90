@@ -364,7 +364,7 @@ contains
     !! sub2_satst of the moved satellites: packed by the rank that holds the old host
     !! grid, summed over the ranks
     subroutine sat_transfer()
-        integer, parameter :: np = 97
+        integer, parameter :: np = sub2_nptv
         integer :: ss, ig, m0
         logical :: own
         real(sub2_dp), dimension(:), allocatable :: pb
@@ -692,7 +692,7 @@ subroutine sub2_pm_mutual(mh, xh, d, apm)
 
     apm = 0.0D0
     if(mh == 0.0D0) return
-    dxb = sub2_ramparam%scale*0.5D0**(sub2_ramparam%lmax - sub2_ramparam%nlevelsheld)
+    dxb = sub2_info%lcell                     !! RAMSES cell at the SUB2 level
     pi4 = 4.0D0*acos(-1.0D0)
     fac = pi4*sub2_ramparam%factG*mh/dxb
     ca  = 2.0D0/(3.0D0*dxb)
@@ -854,38 +854,40 @@ end subroutine sub2_sat_dv
 !################################################################
 !################################################################
 !################################################################
-!! sub2_ptstate <-> 97 numbers (sub2_merge_check, satellites that change host;
+!! sub2_ptstate <-> sub2_nptv numbers (sub2_merge_check, satellites that change host;
 !! fb_mbud is set again at the start of every fine step and travels as 0)
 subroutine sub2_pt_pack(p, a)
     use sub2_commons
     implicit none
     type(sub2_ptstate), intent(in) :: p
-    real(sub2_dp), dimension(1:97), intent(out) :: a
+    real(sub2_dp), dimension(1:sub2_nptv), intent(out) :: a
+    integer, parameter :: nb = sub2_nbin
     a(1) = dble(p%sink_ind);  a(2) = p%sink_mass
     a(3:10) = (/p%acc_m, p%acc_mdot, p%acc_rho, p%acc_c2, p%acc_v2, p%acc_r2k, p%acc_dmstep, p%acc_mdotstep/)
-    a(11:18) = p%acc_dmbin
-    a(19:42) = reshape(p%acc_dpbin, (/24/))
-    a(43) = p%acc_mdotmax;  a(44:46) = p%acc_p
-    a(47:50) = (/p%fb_ewait, p%fb_esave, p%fb_ejet, p%fb_mjet/)
-    a(51:90) = reshape(p%fb_du, (/40/))
-    a(91:97) = (/p%fb_mprev, p%fb_x, p%fb_e, p%fb_mdp, 0.0D0, p%fb_mdef, p%macc0/)
+    a(11:10+nb) = p%acc_dmbin
+    a(11+nb:10+4*nb) = reshape(p%acc_dpbin, (/3*nb/))
+    a(11+4*nb) = p%acc_mdotmax;  a(12+4*nb:14+4*nb) = p%acc_p
+    a(15+4*nb:18+4*nb) = (/p%fb_ewait, p%fb_esave, p%fb_ejet, p%fb_mjet/)
+    a(19+4*nb:18+9*nb) = reshape(p%fb_du, (/5*nb/))
+    a(19+9*nb:25+9*nb) = (/p%fb_mprev, p%fb_x, p%fb_e, p%fb_mdp, 0.0D0, p%fb_mdef, p%macc0/)
 end subroutine sub2_pt_pack
 !################################################################
 subroutine sub2_pt_unpack(a, p)
     use sub2_commons
     implicit none
-    real(sub2_dp), dimension(1:97), intent(in) :: a
+    real(sub2_dp), dimension(1:sub2_nptv), intent(in) :: a
     type(sub2_ptstate), intent(inout) :: p
+    integer, parameter :: nb = sub2_nbin
     p%sink_ind = nint(a(1));  p%sink_mass = a(2)
     p%acc_m = a(3);  p%acc_mdot = a(4);  p%acc_rho = a(5);  p%acc_c2 = a(6)
     p%acc_v2 = a(7);  p%acc_r2k = a(8);  p%acc_dmstep = a(9);  p%acc_mdotstep = a(10)
-    p%acc_dmbin = a(11:18)
-    p%acc_dpbin = reshape(a(19:42), (/3, 8/))
-    p%acc_mdotmax = a(43);  p%acc_p = a(44:46)
-    p%fb_ewait = a(47);  p%fb_esave = a(48);  p%fb_ejet = a(49);  p%fb_mjet = a(50)
-    p%fb_du = reshape(a(51:90), (/5, 8/))
-    p%fb_mprev = a(91);  p%fb_x = a(92);  p%fb_e = a(93);  p%fb_mdp = a(94)
-    p%fb_mbud = huge(1.0D0);  p%fb_mdef = a(96);  p%macc0 = a(97)
+    p%acc_dmbin = a(11:10+nb)
+    p%acc_dpbin = reshape(a(11+nb:10+4*nb), (/3, nb/))
+    p%acc_mdotmax = a(11+4*nb);  p%acc_p = a(12+4*nb:14+4*nb)
+    p%fb_ewait = a(15+4*nb);  p%fb_esave = a(16+4*nb);  p%fb_ejet = a(17+4*nb);  p%fb_mjet = a(18+4*nb)
+    p%fb_du = reshape(a(19+4*nb:18+9*nb), (/5, nb/))
+    p%fb_mprev = a(19+9*nb);  p%fb_x = a(20+9*nb);  p%fb_e = a(21+9*nb);  p%fb_mdp = a(22+9*nb)
+    p%fb_mbud = huge(1.0D0);  p%fb_mdef = a(24+9*nb);  p%macc0 = a(25+9*nb)
 end subroutine sub2_pt_unpack
 !################################################################
 !################################################################
@@ -900,7 +902,7 @@ subroutine sub2_sat_sync()
     use mpi_mod
 #endif
     implicit none
-    integer, parameter :: np = 101                      !! state (97), satinp, satdp(3)
+    integer, parameter :: np = sub2_nptv + 4            !! state (sub2_nptv), satinp, satdp(3)
     integer :: s, i, m0
     logical :: own
     real(sub2_dp), dimension(:), allocatable :: pb
@@ -918,9 +920,9 @@ subroutine sub2_sat_sync()
         end do
         m0 = np*(s-1)
         if(own) then
-            call sub2_pt_pack(sub2_satst(s), pb(m0+1:m0+97))
-            pb(m0+98) = merge(1.0D0, 0.0D0, sub2_satinp(s))
-            pb(m0+99:m0+101) = sub2_satdp(:,s)
+            call sub2_pt_pack(sub2_satst(s), pb(m0+1:m0+sub2_nptv))
+            pb(m0+sub2_nptv+1) = merge(1.0D0, 0.0D0, sub2_satinp(s))
+            pb(m0+sub2_nptv+2:m0+sub2_nptv+4) = sub2_satdp(:,s)
         end if
         pb(m0+1) = merge(1.0D0, 0.0D0, own)                 !! (sink_ind: owner count here)
     end do
@@ -933,9 +935,9 @@ subroutine sub2_sat_sync()
     do s=1, sub2_nsat
         m0 = np*(s-1)
         if(pb(m0+1) < 0.5D0) cycle                          !! no rank holds the host grid: keep
-        call sub2_pt_unpack(pb(m0+1:m0+97), sub2_satst(s))
-        sub2_satinp(s)  = pb(m0+98) > 0.5D0
-        sub2_satdp(:,s) = pb(m0+99:m0+101)
+        call sub2_pt_unpack(pb(m0+1:m0+sub2_nptv), sub2_satst(s))
+        sub2_satinp(s)  = pb(m0+sub2_nptv+1) > 0.5D0
+        sub2_satdp(:,s) = pb(m0+sub2_nptv+2:m0+sub2_nptv+4)
         sub2_satst(s)%sink_ind = 0                          !! set again at the next fine step
     end do
     deallocate(pb)

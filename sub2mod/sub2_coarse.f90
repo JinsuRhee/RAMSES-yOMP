@@ -33,6 +33,11 @@ subroutine sub2_coarse()
     !!----- Synchronize sink array
     call sub2_updatesink()
 
+    !!----- Cosmological runs: box B of fixed physical size (sub2_box_remap), then the SUB2
+    !!   level (deepest RAMSES level) and its cell L (sub2_level_update)
+    call sub2_box_remap()
+    call sub2_level_update()
+
     !!----- Sink mergers of the last coarse step: done by RAMSES merge_sink (create_sink,
     !!   before this call); a sink still in the list gets a grid again below and is
     !!   checked again at the next fine step (sub2_merge_check)

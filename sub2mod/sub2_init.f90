@@ -62,17 +62,21 @@ subroutine sub2_init
         endif
     endif
 
-    if(sub2_ramparam%nlevelsheld > 0 .and. sub2_ramparam%myid .eq. 1) then
-        call sub2_log('nlevelsheld > 0: finest level is below nlevelmax, the sub2 grid is smaller than the finest cell', &
-            & 'sub2_init')
-    end if
-
     !!-----
     !! Basic Info properties
     sub2_info%ntot = (sub2_nn+2)**sub2_ndim
-    !! Grid box = finest RAMSES cell: scale*0.5^lmax (scale = boxlen/nx_loc).
-    !! Comoving code unit (no 1/aexp, unlike the cloud radius in create_cloud_from_sink).
-    sub2_info%boxlen = sub2_ramparam%scale*0.5D0**sub2_ramparam%lmax
+    !! Grid box B = dx_min of RAMSES, scale 0.5^(lmax-nlevelsheld)/aexp (code unit), the
+    !! cell size the sink clouds use (create_cloud_from_sink): a fixed physical length,
+    !! the finest cell at aexp = 1. Times sub2_box_factor (tests: B > L without cosmology).
+    !! In cosmological runs B shrinks in code units as aexp grows; sub2_box_remap follows it.
+    !! L (sub2_info%lcell): the RAMSES cell of the SUB2 level sub2_lev, the deepest level that
+    !! exists (sub2_level_update; here lmax - nlevelsheld until the first coarse step).
+    !! B/L must stay below sub2_nl - 1 = 2 (at most 3 RAMSES cells per axis in the box).
+    sub2_lev = sub2_ramparam%lmax - sub2_ramparam%nlevelsheld
+    sub2_info%lcell = sub2_ramparam%scale*0.5D0**sub2_lev
+    sub2_info%boxlen = sub2_box_factor*sub2_ramparam%scale*0.5D0**(sub2_ramparam%lmax - sub2_ramparam%nlevelsheld) &
+        & /sub2_ramparam%aexp
+    sub2_box_aexp = sub2_ramparam%aexp
     sub2_info%dx = sub2_info%boxlen/dble(sub2_nn)
 
     sub2_nhydro = sub2_ndim + 2
@@ -151,7 +155,7 @@ subroutine sub2_init
 
     !! Mass other than the gas in the boxes (sub2_get_pdens, sub2_poisson): live modes,
     !! d = 3, gravity
-    allocate(sub2_pden(1:8, 1:sub2_ramparam%nsinkmax), sub2_pcld(1:8, 1:sub2_ramparam%nsinkmax))
+    allocate(sub2_pden(1:sub2_nbin, 1:sub2_ramparam%nsinkmax), sub2_pcld(1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
     sub2_pden = 0.0D0
     sub2_pcld = 0.0D0
     if(sub2_bc_islive .and. sub2_ndim == 3 .and. sub2_gravity) then
@@ -302,10 +306,10 @@ subroutine sub2_init
     allocate(sub2_accid(1:sub2_ramparam%nsinkmax))
     allocate(sub2_acchas(1:sub2_ramparam%nsinkmax))
     allocate(sub2_accdm(1:sub2_ramparam%nsinkmax), sub2_accmdot(1:sub2_ramparam%nsinkmax))
-    allocate(sub2_accdmb(1:8, 1:sub2_ramparam%nsinkmax), sub2_accxb(1:3, 1:8, 1:sub2_ramparam%nsinkmax))
-    allocate(sub2_accfb(1:5, 1:8, 1:sub2_ramparam%nsinkmax))
+    allocate(sub2_accdmb(1:sub2_nbin, 1:sub2_ramparam%nsinkmax), sub2_accxb(1:3, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
+    allocate(sub2_accfb(1:5, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
     sub2_accfb = 0.0D0
-    allocate(sub2_accdpb(1:3, 1:8, 1:sub2_ramparam%nsinkmax))
+    allocate(sub2_accdpb(1:3, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
     sub2_accdpb = 0.0D0
     allocate(sub2_accjg(1:3, 1:sub2_ramparam%nsinkmax))
     sub2_accjg = 0.0D0
@@ -319,9 +323,9 @@ subroutine sub2_init
         allocate(sub2_syno(1:3, 1:sub2_ramparam%nsinkmax))
         allocate(sub2_synfs(1:5, 1:sub2_npair, 1:sub2_ramparam%nsinkmax))
         allocate(sub2_syna(1:sub2_npair, 1:sub2_ramparam%nsinkmax))
-        allocate(sub2_synst(1:6, 1:8, 1:sub2_ramparam%nsinkmax))
+        allocate(sub2_synst(1:6, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
         sub2_synst = 0.0D0
-        allocate(sub2_srcmk(1:5, 1:8, 1:sub2_ramparam%nsinkmax), sub2_srcdu(1:5, 1:8, 1:sub2_ramparam%nsinkmax))
+        allocate(sub2_srcmk(1:5, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax), sub2_srcdu(1:5, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
         sub2_srcmk = 0.0D0
         sub2_srcdu = 0.0D0
     end if
@@ -634,6 +638,20 @@ subroutine sub2_init_readparam()
     if(sub2_poisson_every < 1) then
         if(sub2_ramparam%myid .eq. 1) then
             call sub2_log('sub2_poisson_every must be >= 1', 'sub2_init_readparam')
+        end if
+        call sub2_cleanstop()
+    end if
+
+    if(sub2_box_factor <= 0.0D0 .or. sub2_box_factor >= 2.0D0) then
+        if(sub2_ramparam%myid .eq. 1) then
+            call sub2_log('sub2_box_factor must be in (0, 2)', 'sub2_init_readparam')
+        end if
+        call sub2_cleanstop()
+    end if
+
+    if(sub2_box_remap_tol <= 0.0D0) then
+        if(sub2_ramparam%myid .eq. 1) then
+            call sub2_log('sub2_box_remap_tol must be > 0', 'sub2_init_readparam')
         end if
         call sub2_cleanstop()
     end if

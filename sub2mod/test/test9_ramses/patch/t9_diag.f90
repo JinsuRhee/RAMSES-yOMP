@@ -36,9 +36,9 @@ subroutine t9_diag(ilevel)
   real(dp) :: mgas, macc, mpend, mcov
   real(dp), dimension(1:3) :: red, red_all
   integer :: info
-  real(dp), dimension(1:3) :: face
-  real(dp), dimension(1:3,1:8) :: pts
-  real(dp), dimension(1:8) :: fb
+  real(dp), dimension(1:3,1:sub2_nbin) :: pts
+  real(dp), dimension(1:sub2_nbin) :: fb
+  integer, external :: sub2_keybin
   integer :: ib
   logical, save :: ex2 = .false.
   integer, dimension(1:nvector) :: ci, cl
@@ -177,7 +177,7 @@ subroutine t9_diag(ilevel)
 
   !! Covered mass (one rank, live modes): per grid t, sink id, RAMSES mass of the
   !! covered parts sum_b f_b rho_b V_b (f_b: grid interior cells binned by RAMSES cell,
-  !! as sub2_acc_face/sub2_acc_points), SUB2 grid mass, total gas mass of nlevelmax
+  !! as sub2_keybin/sub2_acc_points), SUB2 grid mass, total gas mass of nlevelmax
   if(sub2_bc_islive .and. ncpu == 1 .and. sub2_ndim == 3) then
      if(.not. ex2) then
         inquire(file='t9_sync.txt', exist=ex2)
@@ -192,23 +192,19 @@ subroutine t9_diag(ilevel)
      open(newunit=ilun, file='t9_sync.txt', status='old', position='append', action='write')
      do ig=1, sub2_info%indend
         j = sub2_array(ig)%sink_ind
-        call sub2_acc_face(sub2_sinkarray(j)%sink_pos, face)
         call sub2_acc_points(sub2_sinkarray(j)%sink_pos, pts)
         fb = 0.0d0
         do k=1, sub2_nn
            do n=1, sub2_nn
               do i=1, sub2_nn
-                 ib = 1
-                 if((dble(i) - 0.5d0)*sub2_info%dx - 0.5d0*sub2_info%boxlen >= face(1)) ib = ib + 1
-                 if((dble(n) - 0.5d0)*sub2_info%dx - 0.5d0*sub2_info%boxlen >= face(2)) ib = ib + 2
-                 if((dble(k) - 0.5d0)*sub2_info%dx - 0.5d0*sub2_info%boxlen >= face(3)) ib = ib + 4
+                 ib = sub2_keybin(ig, sub2_keynto1(i,n,k))
                  fb(ib) = fb(ib) + 1.0d0
               end do
            end do
         end do
-        fb = fb/dble(sub2_nn)**3
+        fb = fb*sub2_info%boxlen**3/(dble(sub2_nn)**3*vol)    !! covered volume / RAMSES cell volume
         mcov = 0.0d0
-        do ib=1, 8
+        do ib=1, sub2_nbin
            if(fb(ib) <= 0.0d0) cycle
            xp(1,1:3) = pts(1:3,ib)
            call get_cell_index(ci, cl, xp, nlevelmax, 1)

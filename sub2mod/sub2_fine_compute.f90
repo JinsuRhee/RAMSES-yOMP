@@ -770,13 +770,13 @@ subroutine sub2_acc_apply(sind, frac, dmtot)
 
     integer :: n, key, b
     real(sub2_dp) :: smallr, vol, rho, fac, dm
-    real(sub2_dp), dimension(1:3) :: face, vs, dpm, r
+    real(sub2_dp), dimension(1:3) :: vs, dpm, r
+    integer, external :: sub2_keybin
 
     associate(g => sub2_array(sind), h => sub2_array(sind)%hydro)
     smallr = sub2_ramparam%smallr
     vol    = sub2_info%dx**3
     dmtot  = 0.0D0
-    call sub2_acc_face(sub2_sinkarray(g%sink_ind)%sink_pos, face)
     !! velocity of the accreting sink in the grid frame (satellite: sub2_pt_vel); the cell
     !! offsets sub2_accoff are from that sink (host: the grid centre)
     if(sub2_pt_on) then
@@ -794,10 +794,7 @@ subroutine sub2_acc_apply(sind, frac, dmtot)
         g%acc_p = g%acc_p + fac*h(key,2:4)*vol
         g%acc_m = g%acc_m + dm
         dmtot   = dmtot + dm
-        b = 1
-        if(sub2_accoff(1,n) >= face(1)) b = b + 1
-        if(sub2_accoff(2,n) >= face(2)) b = b + 2
-        if(sub2_accoff(3,n) >= face(3)) b = b + 4
+        b = sub2_keybin(sind, key)                  !! RAMSES cell of the removed gas
         g%acc_dmbin(b) = g%acc_dmbin(b) + dm
         g%acc_dpbin(:,b) = g%acc_dpbin(:,b) + fac*h(key,2:4)*vol
         !! angular momentum of the accreted gas about the sink (jsink)
@@ -1419,7 +1416,8 @@ subroutine sub2_feedback(sind, dt)
 
     integer :: k, n
     real(sub2_dp) :: dm, dmbh, x, eps, c2l, gam, smallr, vol, dx, mfb, e, tb, ej, mtot
-    real(sub2_dp), dimension(1:3) :: face, jhl        !! jhl: jet axis for gload
+    real(sub2_dp), dimension(1:3) :: jhl              !! jhl: jet axis for gload
+    integer, external :: sub2_keybin
     logical :: saved
 
     !$omp single
@@ -1441,7 +1439,6 @@ subroutine sub2_feedback(sind, dt)
     eps    = sub2_sinkarray(k)%eps_r
     if(sub2_agn%mad_jet .and. x < sub2_agn%x_floor) eps = eps*x/sub2_agn%x_floor
     dmbh   = (1.0D0 - eps)*dm
-    call sub2_acc_face(sub2_sinkarray(k)%sink_pos, face)
 
     !! energy held back by the temperature cap: released first (RAMSES: the saved energy
     !! replaces a new blast in that step; the new energy keeps accumulating)
@@ -1490,13 +1487,10 @@ subroutine sub2_feedback(sind, dt)
     !$omp end single
 
 contains
-    !! RAMSES cell (bin) of the interior cell at offset xo from the grid centre
-    integer function bin(xo)
-        real(sub2_dp), dimension(1:3), intent(in) :: xo
-        bin = 1
-        if(xo(1) >= face(1)) bin = bin + 1
-        if(xo(2) >= face(2)) bin = bin + 2
-        if(xo(3) >= face(3)) bin = bin + 4
+    !! bin of the RAMSES cell of interior key kk (host box lattice, sub2_keybin)
+    integer function bin(kk)
+        integer, intent(in) :: kk
+        bin = sub2_keybin(sind, kk)
     end function bin
 
     !! internal energy per volume to add to cell key (per volume de), capped at T2maxAGN;
@@ -1530,7 +1524,7 @@ contains
             key = sub2_fbkey(n)
             de  = heat(key, e*max(sub2_array(sind)%hydro(key,1), smallr)/mfb)
             sub2_array(sind)%hydro(key,5) = sub2_array(sind)%hydro(key,5) + de
-            b = bin(sub2_fboff(:,n))
+            b = bin(key)
             sub2_array(sind)%fb_du(5,b) = sub2_array(sind)%fb_du(5,b) + de*vol
             sub2_array(sind)%fb_e = sub2_array(sind)%fb_e + de*vol
         end do
@@ -1588,7 +1582,7 @@ contains
             eint = u0(5) - ek
             sub2_array(sind)%hydro(key,1:4) = (1.0D0 - f)*u0(1:4)
             sub2_array(sind)%hydro(key,5)   = eint + (1.0D0 - f)*ek          !! internal energy kept
-            b = bin(sub2_fboff(:,n))
+            b = bin(key)
             sub2_array(sind)%fb_du(:,b) = sub2_array(sind)%fb_du(:,b) + (sub2_array(sind)%hydro(key,1:5) - u0)*vol
             sub2_array(sind)%fb_e = sub2_array(sind)%fb_e + (sub2_array(sind)%hydro(key,5) - u0(5))*vol
         end do
@@ -1617,7 +1611,7 @@ contains
             sub2_array(sind)%hydro(key,5)   = eint + ub2
             de  = heat(key, ek + 0.5D0*dg*sum(u**2) + eth*rho/mcyl - ub2)
             sub2_array(sind)%hydro(key,5)   = sub2_array(sind)%hydro(key,5) + de
-            b = bin(xo)
+            b = bin(key)
             sub2_array(sind)%fb_du(:,b) = sub2_array(sind)%fb_du(:,b) + (sub2_array(sind)%hydro(key,1:5) - u0)*vol
             sub2_array(sind)%fb_e = sub2_array(sind)%fb_e + (sub2_array(sind)%hydro(key,5) - u0(5))*vol
         end do

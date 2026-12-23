@@ -183,6 +183,14 @@ module sub2_parameters
     !! cold gas (O(10^4) sub-steps). 0 = off.
     integer ::sub2_nsub_cap = 0                      ! >= 0
 
+    !! Grid box: B = sub2_box_factor * dx_min of RAMSES (scale 0.5^(lmax-nlevelsheld)/aexp,
+    !! a fixed physical length). 1 for runs; > 1 tests boxes larger than the RAMSES cell
+    !! L without cosmology. B/L < 2 must hold at every SUB2 level (checked).
+    real(kind=8) ::sub2_box_factor = 1.0D0           ! (0, 2)
+    !! Cosmological runs: the grids are remapped to the new B (code unit, it shrinks as
+    !! 1/aexp) once aexp has grown by this fraction since the last remap (sub2_box_remap).
+    real(kind=8) ::sub2_box_remap_tol = 0.02D0       ! > 0
+
     !! Pressure fix (sub2_godunov, as RAMSES pressure_fix): the internal energy is also
     !! advanced non-conservatively (advection + P div v); in cells where the
     !! conservative one, E - rho v^2/2, is below sub2_pfix_eta * E it is replaced by
@@ -467,7 +475,7 @@ module sub2_parameters
         & sub2_debug_bc, sub2_bc_massnb, sub2_mp_lmax, sub2_mp_exact, sub2_bc_tinterp, sub2_bc_atm, sub2_bc_deplete, sub2_restart_dir, &
         & sub2_poisson_type, sub2_poisson_tol, sub2_poisson_maxiter, sub2_poisson_every, sub2_time_integ, &
         & sub2_riemann, sub2_slope_type, &
-        & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
+        & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_box_factor, sub2_box_remap_tol, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
         & sub2_gravity, sub2_accretion, sub2_acc_radius, sub2_acc_sample, sub2_acc_rate, sub2_acc_removal, &
         & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, sub2_jet_rcells, &
         & sub2_agn_xfloor, sub2_agn_eff_t, sub2_agn_eff_k, sub2_agn_tagn, sub2_agn_t2max, sub2_agn_fek, &
