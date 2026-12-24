@@ -4,7 +4,7 @@
 !################################################################
 !! Inherit parameters from RAMSES
 subroutine sub2_init_inherit()
-    use amr_commons, only: bondi, boxlen, cooling, delayed_cooling, drag_part, dust, dust_chem, dust_cooling, &
+    use amr_commons, only: bondi, boxlen, cooling, delayed_cooling, drag_part, t2_star, dust, dust_chem, dust_cooling, &
          & dust_dest_within_cool, eagn_k, eagn_t, f_ekagn, force_accretion, icoarse_max, icoarse_min, &
          & iogroupsizerep, isothermal, jetfrac, levelmin, m_refine, mad_jet, maximum_accretion, mloadagn, &
          & myid, namelist_file, ncpu, neq_chem, nlevelmax, nlevelsheld, no_accretion, nrestart, nvector, &
@@ -77,20 +77,33 @@ subroutine sub2_init_inherit()
     sub2_ramparam%efloor = sub2_ramparam%smallp/(gamma - 1.0D0)
 
     !! Radiative cooling: the grids cool with the RAMSES routine (sub2_cool_cells),
-    !! standard path only (tables, polytropic floor, self-shielding, UV background)
-    sub2_ramparam%cooling = cooling
+    !! standard path only (tables, polytropic floor, self-shielding, UV background).
+    !! isothermal: the grids set the internal energy to the polytrope, as coolfine1 does
+    !! (RAMSES does it when cooling or T2_star > 0). Dust and delayed cooling are not in
+    !! the grids: the boxes (one RAMSES cell per sink; the restriction gives the covered
+    !! cells the grid energy) cool on the standard path without dust cooling, dust
+    !! evolution or the delayed cooling switch (a message says so); the dust and delay
+    !! scalars stay with RAMSES (transport, the restriction keeps them).
+    !! neq_chem, RT, grackle: the run stops.
+    sub2_ramparam%cooling = cooling .or. (isothermal .and. t2_star > 0.0D0)
     sub2_ramparam%nvector = nvector
-    if(cooling) then
-        if(isothermal .or. neq_chem .or. delayed_cooling .or. dust .or. dust_chem .or. dust_cooling &
-            & .or. dust_dest_within_cool) then
-            if(myid == 1) call sub2_log('cooling: isothermal, neq_chem, delayed_cooling and dust are not '// &
-                & 'supported in the grids', 'sub2_init_inherit')
-            call sub2_cleanstop()
-        end if
+    if(neq_chem) then
+        if(myid == 1) call sub2_log('cooling: neq_chem is not supported in the grids', 'sub2_init_inherit')
+        call sub2_cleanstop()
+    end if
+    if(sub2_ramparam%cooling) then
 #if defined(RT) || defined(grackle)
         if(myid == 1) call sub2_log('cooling: RT and grackle are not supported in the grids', 'sub2_init_inherit')
         call sub2_cleanstop()
 #endif
+        if(dust .or. dust_chem .or. dust_cooling .or. dust_dest_within_cool .or. &
+            & (delayed_cooling .and. .not. isothermal)) then
+            if(myid == 1) call sub2_log('cooling: dust and delayed_cooling are not in the grids; the boxes '// &
+                & 'cool on the standard path (no dust cooling or dust evolution, no delayed cooling switch)', &
+                & 'sub2_init_inherit')
+        end if
+        if(isothermal .and. myid == 1) call sub2_log('cooling: isothermal, the grids follow the polytrope', &
+            & 'sub2_init_inherit')
     end if
 
     !!----- Retrieve sink array
@@ -843,7 +856,7 @@ end subroutine sub2_log_write
 !! nc <= nvector. Thread safe (called in an OpenMP loop, as coolfine1).
 subroutine sub2_cool_cells(nc, rho, eint, zsol, dt)
     use amr_commons, only: aexp, boxlen, cosmo, del_star, dp, g_star, h0, jeans_ncells, n_star, nchem, ndust, &
-         & nlevelmax, nlevelsheld, nvector, omega_b, self_shielding, t2_star, t2max
+         & nlevelmax, nlevelsheld, nvector, omega_b, self_shielding, t2_star, t2max, isothermal
     use hydro_commons, only: gamma, smallr
     use cooling_module, only: solve_cooling, X, mH, rhoc, T2_min_fix
     implicit none
@@ -897,6 +910,14 @@ subroutine sub2_cool_cells(nc, rho, eint, zsol, dt)
         end if
         T2(i) = min(max(T2(i) - T2min(i), T2_min_fix), T2max)
     end do
+
+    !! isothermal (as coolfine1): no cooling, the internal energy is the polytrope
+    if(isothermal) then
+        do i=1, nc
+            eint(i) = T2min(i)*(nH(i)/scale_nH)/scale_T2/(gamma - 1.0D0)
+        end do
+        return
+    end if
 
     dtcool = dt*scale_t
 #if NCHEM>0
