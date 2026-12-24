@@ -10,6 +10,7 @@ subroutine sub2_log(message, rname)
   write(*,*) '      ', trim(message)
   write(*,*) '   myid = ', sub2_ramparam%myid
   write(*,*) '!!-----'
+  flush(6)
 
 end subroutine sub2_log
 
@@ -70,6 +71,7 @@ subroutine sub2_cleanstop()
     write(*,*) '!!----- SUBSUB cleanstop'
     write(*,*) '   myid = ', sub2_ramparam%myid
     write(*,*) '!!-----'
+    flush(6)                                   !! before MPI_Abort (redirected output)
     
     call sub2_deinit()
 

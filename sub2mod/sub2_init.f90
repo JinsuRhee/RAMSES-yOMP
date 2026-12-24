@@ -31,6 +31,7 @@ subroutine sub2_init
     if(.not. sub2_on) then
         return
     end if
+    call sub2_check_ramses()
 
     if(.not. sub2_ramparam%sink) then
         if(sub2_ramparam%myid .eq. 1) then

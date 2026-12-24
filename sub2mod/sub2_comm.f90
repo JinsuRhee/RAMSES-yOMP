@@ -4,10 +4,10 @@
 !################################################################
 !! Inherit parameters from RAMSES
 subroutine sub2_init_inherit()
-    use amr_commons, only: bondi, boxlen, cooling, delayed_cooling, drag_part, t2_star, dust, dust_chem, dust_cooling, &
-         & dust_dest_within_cool, eagn_k, eagn_t, f_ekagn, force_accretion, icoarse_max, icoarse_min, &
+    use amr_commons, only: bondi, boxlen, cooling, drag_part, t2_star, &
+         & eagn_k, eagn_t, f_ekagn, force_accretion, icoarse_max, icoarse_min, &
          & iogroupsizerep, isothermal, jetfrac, levelmin, m_refine, mad_jet, maximum_accretion, mloadagn, &
-         & myid, namelist_file, ncpu, neq_chem, nlevelmax, nlevelsheld, no_accretion, nrestart, nvector, &
+         & myid, namelist_file, ncpu, nlevelmax, nlevelsheld, no_accretion, nrestart, nvector, &
          & point_mass_sink, random_jet, rmerge, sink, sink_agn, sink_refine, spin_bh, tagn, vrel_merge, &
          & x_floor
     use pm_commons, only: ir_cloud, nsinkmax
@@ -77,34 +77,10 @@ subroutine sub2_init_inherit()
     sub2_ramparam%efloor = sub2_ramparam%smallp/(gamma - 1.0D0)
 
     !! Radiative cooling: the grids cool with the RAMSES routine (sub2_cool_cells),
-    !! standard path only (tables, polytropic floor, self-shielding, UV background).
-    !! isothermal: the grids set the internal energy to the polytrope, as coolfine1 does
-    !! (RAMSES does it when cooling or T2_star > 0). Dust and delayed cooling are not in
-    !! the grids: the boxes (one RAMSES cell per sink; the restriction gives the covered
-    !! cells the grid energy) cool on the standard path without dust cooling, dust
-    !! evolution or the delayed cooling switch (a message says so); the dust and delay
-    !! scalars stay with RAMSES (transport, the restriction keeps them).
-    !! neq_chem, RT, grackle: the run stops.
+    !! standard path only; isothermal as coolfine1 (RAMSES applies it when cooling or
+    !! T2_star > 0). The options the grids do not have: sub2_check_ramses.
     sub2_ramparam%cooling = cooling .or. (isothermal .and. t2_star > 0.0D0)
     sub2_ramparam%nvector = nvector
-    if(neq_chem) then
-        if(myid == 1) call sub2_log('cooling: neq_chem is not supported in the grids', 'sub2_init_inherit')
-        call sub2_cleanstop()
-    end if
-    if(sub2_ramparam%cooling) then
-#if defined(RT) || defined(grackle)
-        if(myid == 1) call sub2_log('cooling: RT and grackle are not supported in the grids', 'sub2_init_inherit')
-        call sub2_cleanstop()
-#endif
-        if(dust .or. dust_chem .or. dust_cooling .or. dust_dest_within_cool .or. &
-            & (delayed_cooling .and. .not. isothermal)) then
-            if(myid == 1) call sub2_log('cooling: dust and delayed_cooling are not in the grids; the boxes '// &
-                & 'cool on the standard path (no dust cooling or dust evolution, no delayed cooling switch)', &
-                & 'sub2_init_inherit')
-        end if
-        if(isothermal .and. myid == 1) call sub2_log('cooling: isothermal, the grids follow the polytrope', &
-            & 'sub2_init_inherit')
-    end if
 
     !!----- Retrieve sink array
     allocate(sub2_sinkarray(1:sub2_ramparam%nsinkmax))
@@ -112,6 +88,48 @@ subroutine sub2_init_inherit()
     call sub2_updatesink()
 
 end subroutine sub2_init_inherit
+!################################################################
+!################################################################
+!################################################################
+!################################################################
+!! RAMSES options SUB2 cannot run with, checked by sub2_init once sub2_on is known (a run
+!! without SUB2 is not stopped): stop or message.
+!!   NDIM /= 3                       : stop (the RAMSES side of SUB2 is three dimensional)
+!!   neq_chem, RT or grackle cooling : stop (no chemistry or radiation in the grids)
+!!   dust, delayed_cooling           : message; the boxes (one RAMSES cell per sink; the
+!!       restriction gives the covered cells the grid energy) cool on the standard path
+!!       without dust cooling, dust evolution or the delayed cooling switch; the dust and
+!!       delay scalars stay with RAMSES (transport, the restriction keeps them)
+!!   isothermal                      : message; the grids follow the polytrope
+subroutine sub2_check_ramses()
+    use amr_commons, only: ndim, myid, delayed_cooling, isothermal, neq_chem, dust, dust_chem, &
+         & dust_cooling, dust_dest_within_cool
+    use sub2_commons
+    implicit none
+
+    if(ndim /= 3) then
+        if(myid == 1) call sub2_log('RAMSES NDIM must be 3 for SUB2', 'sub2_check_ramses')
+        call sub2_cleanstop()
+    end if
+    if(neq_chem) then
+        if(myid == 1) call sub2_log('cooling: neq_chem is not supported in the grids', 'sub2_check_ramses')
+        call sub2_cleanstop()
+    end if
+    if(sub2_ramparam%cooling) then
+#if defined(RT) || defined(grackle)
+        if(myid == 1) call sub2_log('cooling: RT and grackle are not supported in the grids', 'sub2_check_ramses')
+        call sub2_cleanstop()
+#endif
+        if(dust .or. dust_chem .or. dust_cooling .or. dust_dest_within_cool .or. &
+            & (delayed_cooling .and. .not. isothermal)) then
+            if(myid == 1) call sub2_log('cooling: dust and delayed_cooling are not in the grids; the boxes '// &
+                & 'cool on the standard path (no dust cooling or dust evolution, no delayed cooling switch)', &
+                & 'sub2_check_ramses')
+        end if
+        if(isothermal .and. myid == 1) call sub2_log('cooling: isothermal, the grids follow the polytrope', &
+            & 'sub2_check_ramses')
+    end if
+end subroutine sub2_check_ramses
 !################################################################
 !################################################################
 !################################################################
