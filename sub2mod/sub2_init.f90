@@ -39,26 +39,25 @@ subroutine sub2_init
         call sub2_cleanstop
     endif
 
-    !! The grid replaces the finest cell that holds the sink, and sub2_fine runs at
-    !! nlevelmax only: RAMSES must keep the sink and its neighbours at nlevelmax.
-    !! sink_refine does this (the cloud particles count as m_refine in rho_fine, so
-    !! m_refine must be set on levelmin..nlevelmax-1). Without it SUB2 is switched off.
+    !! The grid couples to the RAMSES cells of the SUB2 level (sub2_lev, the deepest
+    !! level that exists) around the sink: RAMSES must keep the sink and its neighbours
+    !! there. sink_refine does this (the cloud particles count as m_refine in rho_fine,
+    !! so m_refine must be set on levelmin..nlevelmax-1). Without it the exchange, the
+    !! restriction and the mass matching would skip the cells: the run stops.
     !! Unigrid runs (levelmin = nlevelmax) need neither.
     if(sub2_ramparam%lmax > sub2_ramparam%levelmin) then
         if(.not. sub2_ramparam%sink_refine) then
             if(sub2_ramparam%myid .eq. 1) then
-                call sub2_log('sink_refine = .false.: SUB2 needs sink_refine = .true., SUB2 is switched off', 'sub2_init')
+                call sub2_log('sink_refine = .false.: SUB2 needs sink_refine = .true. (AMR run)', 'sub2_init')
             endif
-            sub2_on = .false.
-            return
+            call sub2_cleanstop
         endif
         if(.not. sub2_ramparam%mrefine_on) then
             if(sub2_ramparam%myid .eq. 1) then
-                call sub2_log('m_refine not set (> -1) on levelmin..levelmax-1: sink_refine has no effect, '// &
-                    & 'SUB2 is switched off', 'sub2_init')
+                call sub2_log('m_refine not set (> -1) on levelmin..levelmax-1: sink_refine has no effect '// &
+                    & '(SUB2 needs it, AMR run)', 'sub2_init')
             endif
-            sub2_on = .false.
-            return
+            call sub2_cleanstop
         endif
     endif
 
