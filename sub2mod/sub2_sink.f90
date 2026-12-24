@@ -405,7 +405,10 @@ subroutine sub2_sync_cells
   ! the transfer g D keeps its mass, but carries the momentum, energy and scalars of
   ! the donor per mass (u_donor/rho_donor), on both sides: the donor keeps its specific
   ! state (upwind; the extra mass of SUB2 cannot drain its internal energy), the
-  ! receiving covered cell takes the grid state at the restriction anyway. The donor
+  ! receiving covered cell takes the grid state at the restriction anyway. A donor that
+  ! a box covers in part f_d (B > L, or a sink off the cell centre: a sliver across the
+  ! face) blends both: (1 - f_d) of the transfer at the donor state, f_d as g D, so the
+  ! transfer does not jump when f_d goes from 0 to a sliver. The donor
   ! values come from its owner (in the same MPI_ALLREDUCE as g).
   ! Internal energy floor (add_cell): kinetic energy is turned into internal energy
   ! (E kept); energy is created only if E itself is below the floor (message with it).
@@ -572,8 +575,11 @@ subroutine sub2_sync_cells
         if(own .and. ((side==0 .and. tu(1,q)>0d0) .or. (side==1 .and. tu(1,q)<0d0)))then
            dci(q)=ic
            if(sub2_restrict_on .and. uold(ic,1)>0d0)then
-              if(.not.covered(r3))then
-                 spc(0,q)=1d0
+              ! part of the donor no grid covers (1 - f_d): a sliver f_d (a box just
+              ! across a face) must not switch the whole transfer to the SUB2 state
+              rem=1d0-min(covfrac(r3),1d0)
+              if(rem>0d0)then
+                 spc(0,q)=rem
                  spc(1:nvar,q)=uold(ic,1:nvar)/uold(ic,1)
               end if
            end if
@@ -640,7 +646,7 @@ subroutine sub2_sync_cells
   do q=1,nt
      if(g(q)>0d0)then
         tq=g(q)*tu(1:nvar,q)
-        if(spc(0,q)>0.5d0)tq(2:nvar)=tq(1)*spc(2:nvar,q)
+        if(spc(0,q)>0d0)tq(2:nvar)=spc(0,q)*tq(1)*spc(2:nvar,q)+(1d0-spc(0,q))*tq(2:nvar)
         call abs_cell(ti(1:3,q),ic,own)
         if(own)call add_cell(ic,-tq)
         r3=ti(1:3,q)
@@ -671,11 +677,12 @@ subroutine sub2_sync_cells
 contains
   !! is the cell of the finest lattice index r (absolute) covered by a grid?
   !! (covered part sub2_synst(6,b,k) > 0 of the RAMSES cells b of the grids)
-  logical function covered(r)
+  !! covered part of the cell of lattice r (absolute), summed over the grids
+  real(dp) function covfrac(r)
     integer,dimension(1:3),intent(in)::r
     integer::kk,bb,dd
     integer,dimension(1:3)::rb
-    covered=.false.
+    covfrac=0d0
     do kk=1,nsyn
        if(.not.sub2_synhas(kk))cycle
        do bb=1,sub2_nbin
@@ -683,13 +690,10 @@ contains
           do dd=1,3
              rb(dd)=modulo(sub2_syno(dd,kk)+sub2_binr(bb,dd),nlat)
           end do
-          if(all(rb==r))then
-             covered=.true.
-             return
-          end if
+          if(all(rb==r))covfrac=covfrac+sub2_synst(6,bb,kk)
        end do
     end do
-  end function covered
+  end function covfrac
 
   !! cell of lattice r (relative to sub2_syno(:,k)), owned here and at nlevelmax?
   !! (clu: its level)

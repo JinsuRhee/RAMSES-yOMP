@@ -188,14 +188,25 @@ references). Updated 2026-12-21.
   - `levelhold`.
 - Box B = dx_min (fixed physical length), SUB2 level `sub2_lev` = deepest existing level
   (2026-12-23; `sub2_level_update`, `sub2_box_remap`). Still open:
-  - the cosmological remap (`sub2_box_remap`) and the pending-transfer conversion on a
-    level change are not tested in a run yet (cosmo test needed);
+  - the cosmological remap (`sub2_box_remap`) is tested in a small cosmo run (32^3,
+    a = 0.09-0.2, 35 remaps, levels 6-8, mass to 1e-13, 2026-12-24); the pending-transfer
+    conversion on a level change is checked in a unit test only (indices and sums for
+    2->3, 3->2, 2->4->2), not in a run (needs pending transfers at a level change, MPI);
   - `sub2_lev` is set once per coarse step: a level that opens inside a coarse step is
     taken at the next one (the box cells are refined meanwhile and skipped as not at
     `sub2_lev`);
   - while the deep levels are not refined yet (start of a run) B/L is small and SUB2 runs
     on the coarse level;
-  - B > L (`sub2_box_factor` > 1) needs a conservation check over a longer run.
+  - B > L: grid cells across a RAMSES face are split by overlap (sync, sources, mass
+    matching) and the plane flux is interpolated along the normal; the mass of a fully
+    covered cell then equals the grid mass (200 coarse steps with AGN, B = 1.25 L and
+    1.6 L, 2026-12-24). The grid is matched per RAMSES cell again after a level change;
+    bins covered by less than one grid cell along an axis (slivers) keep s_b = 1. A donor
+    that a box covers in part f_d gives (1 - f_d) of a transfer at its own state and f_d
+    as the SUB2 transfer (a sliver of a sink just off the cell centre switched the whole
+    transfer before and pushed the covered cell along the offset, B = L, 2026-12-24).
+  - accretion and feedback bins (`sub2_keybin`) still use the cell centre: a cell across
+    a RAMSES face gives its accreted mass and feedback to one cell (dx-scale offset).
   - `test/test9_ramses/patch/amr_step.f90` is a copy of `amr/amr_step.f90` with test hooks;
     every SUB2 hook change must be made in both (it kept `nlevelmax` until 2026-12-23).
 - The ghosts are extrapolated in time, not interpolated. A change of the finest level

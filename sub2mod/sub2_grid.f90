@@ -497,7 +497,10 @@ end subroutine sub2_set_ic
 !!   b with the split of sub2_sync_collect (sub2_lsplit). Every interior cell is
 !!   scaled by s_c = sum_b w_b(c) s_b (velocity and specific energy unchanged), the
 !!   s_b found by a fixed-point iteration (cells across a RAMSES face couple
-!!   neighbouring b) until M_S(b) = M_R(b) to round-off.
+!!   neighbouring b) until M_S(b) = M_R(b) to 1e-12. A b the box covers by less than one
+!!   grid cell in some dimension (a sliver: a sink just off a cell centre) holds only
+!!   parts of grid cells and cannot be matched on its own: it keeps s_b = 1 (its
+!!   difference, at most the sliver mass, stays constant). s_b is kept in [1/2, 2].
 !!   Waits (ic_fix kept) while an overlapping cell is coarser than the SUB2 level.
 subroutine sub2_ic_match(sind, kb0, kb1)
     use sub2_commons
@@ -515,6 +518,8 @@ subroutine sub2_ic_match(sind, kb0, kb1)
     real(sub2_dp) :: lf, hl, ov, vol, err, sc, mrt, mst
     real(sub2_dp), dimension(1:3) :: xk
     real(sub2_dp), dimension(1:nb) :: mr, ms, sb
+    real(sub2_dp), dimension(0:sub2_nl-1,1:3) :: nside
+    logical, dimension(1:nb) :: ctl
     integer, external :: sub2_sink_entry
     character(len=160) :: msg
 
@@ -523,10 +528,19 @@ subroutine sub2_ic_match(sind, kb0, kb1)
     k  = sub2_sink_entry(sind)
     if(k == 0) return
     call sub2_box_lattice(sub2_sinkarray(k)%sink_pos, o, pf)
+    nside = 0.0D0
     do d=1, 3
         do ic=1, sub2_nn
             call sub2_lsplit((dble(ic) - 0.5D0)*sub2_info%dx - hl, pf(:,d), lb(ic,d), lw0(ic,d))
+            nside(lb(ic,d),d) = nside(lb(ic,d),d) + lw0(ic,d)
+            if(lw0(ic,d) < 1.0D0) nside(lb(ic,d)+1,d) = nside(lb(ic,d)+1,d) + 1.0D0 - lw0(ic,d)
         end do
+    end do
+    !! a lattice cell the box covers by less than one grid cell in some dimension holds
+    !! only parts of grid cells: its own s_b hardly changes its mass (the iteration
+    !! diverges), so it is not matched and keeps s_b = 1
+    do b=1, nb
+        ctl(b) = all((/nside(sub2_binr(b,1),1), nside(sub2_binr(b,2),2), nside(sub2_binr(b,3),3)/) >= 1.0D0)
     end do
 
     !! RAMSES mass of the covered part per lattice cell
@@ -548,15 +562,15 @@ subroutine sub2_ic_match(sind, kb0, kb1)
     end do
     sub2_array(sind)%ic_fix = .false.
 
-    !! fixed point: s_b <- s_b M_R(b)/M_S(b; s)
+    !! fixed point: s_b <- s_b M_R(b)/M_S(b; s), s_b kept in [1/2, 2]
     sb = 1.0D0
     do it=1, 500
         call binmass(ms)
         err = 0.0D0
         do b=1, nb
-            if(ms(b) <= 0.0D0 .or. mr(b) <= 0.0D0) cycle
+            if(.not. ctl(b) .or. ms(b) <= 0.0D0 .or. mr(b) <= 0.0D0) cycle
             err   = max(err, abs(mr(b)/ms(b) - 1.0D0))
-            sb(b) = sb(b)*mr(b)/ms(b)
+            sb(b) = min(max(sb(b)*mr(b)/ms(b), 0.5D0), 2.0D0)
         end do
         if(err < 1.0D-12) exit
     end do
@@ -574,7 +588,7 @@ subroutine sub2_ic_match(sind, kb0, kb1)
         sub2_array(sind)%hydro(key,1:sub2_nhydro) = sc*sub2_array(sind)%hydro(key,1:sub2_nhydro)
     end do
     !$omp end parallel do
-    if(sub2_debug .or. maxval(abs(sb - 1.0D0)) > 1.0D-10) then
+    if(sub2_debug .or. maxval(abs(sb - 1.0D0)) > 1.0D-10 .or. err >= 1.0D-12) then
         write(msg,'(a,i8,a,2es11.3,a,i4,a,es9.2)') 'sink', sub2_array(sind)%sink_id, &
             & ': grid mass matched per RAMSES cell, s_b - 1 in', minval(sb) - 1.0D0, maxval(sb) - 1.0D0, &
             & ', iterations', it, ', residual', err
