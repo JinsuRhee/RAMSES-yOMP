@@ -14,6 +14,10 @@
 !!       cells the grids of this rank took (sub2_srcsum, cumulative), every fine step
 !!     T9_SRCTEST = a (env): test of sub2_src, the host cell of every grid gets (in unew) mass,
 !!       momentum, energy times (1 + a) and heat a times its internal energy, every step
+!!     T9_SRCKICK = dv (env): test of sub2_src with momentum, the host cell of every grid gets
+!!       rho dv along x and the kinetic energy that adds (internal energy kept), every step;
+!!       t9_kick_<myid>.txt: t, sink id, internal and kinetic (frame) energy of the SUB2
+!!       interior, sub2_srcsum(5)
 !!     t9_acc.txt (sub2_accretion; sums over the ranks, written by rank 1): t, gas mass of the leaf cells of
 !!       all levels, total sink mass, sum acc_m, sum acc_dmstep of the grids
 !!   t9_dump  (levelmin, every T9_DTDUMP in code time, env variable, default 0.25):
@@ -49,7 +53,8 @@ subroutine t9_diag(ilevel)
   real(dp), dimension(1:5) :: uc, us
   real(dp) :: bout
   character(len=8) :: cid
-  real(dp), save :: srct = -1.0d0
+  real(dp), save :: srct = -1.0d0, srck = 0.0d0
+  real(dp) :: eint, ekin, rr
   logical :: ex
 
   if(.not. sub2_on) return
@@ -93,6 +98,9 @@ subroutine t9_diag(ilevel)
      call get_environment_variable('T9_SRCTEST', cid, status=info)
      srct = 0.0d0
      if(info == 0) read(cid,*) srct
+     call get_environment_variable('T9_SRCKICK', cid, status=info)
+     srck = 0.0d0
+     if(info == 0) read(cid,*) srck
      write(cid, '(i5.5)') myid
   end if
   if(srct > 0.0d0) then
@@ -107,6 +115,40 @@ subroutine t9_diag(ilevel)
         unew(ci(1),1:5) = uc*(1.0d0 + srct)
         unew(ci(1),5) = unew(ci(1),5) + srct*dxc
      end do
+  end if
+  if(srck /= 0.0d0) then
+     do ig=1, sub2_info%indend
+        j = sub2_array(ig)%sink_ind
+        xp = 0.0d0
+        xp(1,1:3) = sub2_sinkarray(j)%sink_pos
+        call get_cell_index(ci, cl, xp, nlevelmax, 1)
+        if(cpu_map(ci(1)) /= myid) cycle
+        uc = unew(ci(1),1:5)
+        unew(ci(1),2) = uc(2) + uc(1)*srck
+        unew(ci(1),5) = uc(5) + (unew(ci(1),2)**2 - uc(2)**2)/(2.0d0*uc(1))
+     end do
+     inquire(file='t9_kick_'//trim(cid)//'.txt', exist=ex)
+     if(ex) then
+        open(newunit=ilun, file='t9_kick_'//trim(cid)//'.txt', status='old', position='append', action='write')
+     else
+        open(newunit=ilun, file='t9_kick_'//trim(cid)//'.txt', status='new', action='write')
+        write(ilun,'(a)') '# t sink_id  E_int_sub2 E_kin_sub2(frame)  srcsum_E'
+     end if
+     do ig=1, sub2_info%indend
+        eint = 0.0d0;  ekin = 0.0d0
+        do k=1, sub2_nn
+           do n=1, sub2_nn
+              do i=1, sub2_nn
+                 key = sub2_keynto1(i, n, k)
+                 rr = 0.5d0*sum(sub2_array(ig)%hydro(key,2:4)**2)/sub2_array(ig)%hydro(key,1)
+                 ekin = ekin + rr*dv
+                 eint = eint + (sub2_array(ig)%hydro(key,5) - rr)*dv
+              end do
+           end do
+        end do
+        write(ilun,'(es22.14,i6,3es22.14)') t - dtnew(ilevel), sub2_array(ig)%sink_id, eint, ekin, sub2_srcsum(5)
+     end do
+     close(ilun)
   end if
 
   !! AGN feedback (sub2_fb_on): per grid t, sink id, Eddington ratio of the last fine

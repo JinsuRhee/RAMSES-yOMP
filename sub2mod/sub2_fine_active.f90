@@ -599,7 +599,8 @@ subroutine sub2_src_apply(i)
     end if
 
     !! pass 1: mass scale and velocity change (a cell across a boundary takes the
-    !! weighted sum of its cells' changes); kinetic energy they add, shared out by weight
+    !! weighted sum of its cells' changes); the kinetic energy they add goes to E and,
+    !! shared out by weight, to K_b, which pass 2 takes from the heat
     kb = 0.0D0
     !$omp parallel do private(key,bw,ww,nw,j,rho,ek,se,pe) reduction(+:kb) schedule(static)
     do key=1, sub2_info%ntot
@@ -616,8 +617,8 @@ subroutine sub2_src_apply(i)
         ek  = 0.5D0*sum(g%hydro(key,2:4)**2)/rho
         g%hydro(key,2:4) = g%hydro(key,2:4)*se + rho*pe
         g%hydro(key,1)   = rho*se
-        g%hydro(key,5)   = g%hydro(key,5)*se
         ek  = 0.5D0*sum(g%hydro(key,2:4)**2)/g%hydro(key,1) - se*ek
+        g%hydro(key,5)   = g%hydro(key,5)*se + ek
         do j=1, nw
             kb(bw(j)) = kb(bw(j)) + ww(j)*ek
         end do
