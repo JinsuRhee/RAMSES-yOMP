@@ -197,25 +197,56 @@ end subroutine sub2_acc_points
 !################################################################
 !################################################################
 !################################################################
-!! Bin (sub2_bin) of the RAMSES cell that holds the interior cell key of grid sind, from
-!! the faces of the host box lattice set by sub2_sync_setup at the start of the fine step
-!! (pface; the host, also while a satellite is swapped in)
-integer function sub2_keybin(sind, key)
+!! RAMSES cells (sub2_lev) that interior cell key of grid sind overlaps: bins bw(1:nw)
+!! of the box lattice (sub2_bin) and the overlap fractions ww(1:nw) (sum 1, nw <= 8), the
+!! split of sub2_sync_collect and sub2_restrict (sub2_lsplit per axis), so that what the
+!! accretion and the feedback take from or add to the cell goes to the RAMSES cells in
+!! the shares the restriction counts it in. Faces of the host box lattice set by
+!! sub2_sync_setup at the start of the fine step (pface; the host, also while a satellite
+!! is swapped in). Indices outside 1..N are clamped.
+subroutine sub2_keysplit(sind, key, bw, ww, nw)
     use sub2_commons
     implicit none
 
     integer, intent(in) :: sind, key
-    real(sub2_dp) :: hl, dx
+    integer, dimension(1:8), intent(out) :: bw
+    real(sub2_dp), dimension(1:8), intent(out) :: ww
+    integer, intent(out) :: nw
+    integer :: d, c1, c2, c3
+    integer, dimension(1:3) :: ii, r0
+    real(sub2_dp), dimension(1:3) :: w0
+    real(sub2_dp) :: hl, dx, wa, wb, wc
 
     hl = 0.5D0*sub2_info%boxlen
     dx = sub2_info%dx
-    associate(pf => sub2_array(sind)%pface)
-    sub2_keybin = sub2_bin((/ sub2_rof((dble(sub2_key1tox(key)) - 0.5D0)*dx - hl, pf(:,1)), &
-        &                     sub2_rof((dble(sub2_key1toy(key)) - 0.5D0)*dx - hl, pf(:,2)), &
-        &                     sub2_rof((dble(sub2_key1toz(key)) - 0.5D0)*dx - hl, pf(:,3)) /))
-    end associate
-
-end function sub2_keybin
+    ii = (/sub2_key1tox(key), sub2_key1toy(key), sub2_key1toz(key)/)
+    do d=1, 3
+        call sub2_lsplit((dble(min(max(ii(d), 1), sub2_nn)) - 0.5D0)*dx - hl, sub2_array(sind)%pface(:,d), &
+            & r0(d), w0(d))
+    end do
+    nw = 0
+    if(all(w0 >= 1.0D0)) then
+        nw = 1
+        bw(1) = sub2_bin(r0)
+        ww(1) = 1.0D0
+        return
+    end if
+    do c3=0, 1
+        wc = merge(w0(3), 1.0D0 - w0(3), c3 == 0)
+        if(wc <= 0.0D0) cycle
+        do c2=0, 1
+            wb = merge(w0(2), 1.0D0 - w0(2), c2 == 0)
+            if(wb <= 0.0D0) cycle
+            do c1=0, 1
+                wa = merge(w0(1), 1.0D0 - w0(1), c1 == 0)
+                if(wa <= 0.0D0) cycle
+                nw = nw + 1
+                bw(nw) = sub2_bin((/r0(1)+c1, r0(2)+c2, r0(3)+c3/))
+                ww(nw) = wa*wb*wc
+            end do
+        end do
+    end do
+end subroutine sub2_keysplit
 !################################################################
 !################################################################
 !################################################################

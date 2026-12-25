@@ -757,8 +757,9 @@ end subroutine sub2_acc_frac
 !################################################################
 !! Take the fraction frac(n) of every accretion cell n (velocity and specific energy
 !! kept, as RAMSES accrete_sink): the cell is scaled by (1 - frac); mass and momentum
-!! are summed in acc_m, acc_p and binned by the RAMSES cell they lie in (acc_dmbin,
-!! acc_dpbin), so that RAMSES takes them from that cell. dmtot: the mass taken.
+!! are summed in acc_m, acc_p and split over the RAMSES cells the cell overlaps (acc_dmbin,
+!! acc_dpbin; sub2_keysplit, the shares of the restriction), so that RAMSES takes them
+!! from those cells. dmtot: the mass taken.
 !! Called inside !$omp single.
 subroutine sub2_acc_apply(sind, frac, dmtot)
     use sub2_commons
@@ -768,10 +769,11 @@ subroutine sub2_acc_apply(sind, frac, dmtot)
     real(sub2_dp), dimension(1:sub2_nacc), intent(in) :: frac
     real(sub2_dp), intent(out) :: dmtot
 
-    integer :: n, key, b
+    integer :: n, key, j, nw
+    integer, dimension(1:8) :: bw
+    real(sub2_dp), dimension(1:8) :: ww
     real(sub2_dp) :: smallr, vol, rho, fac, dm
     real(sub2_dp), dimension(1:3) :: vs, dpm, r
-    integer, external :: sub2_keybin
 
     associate(g => sub2_array(sind), h => sub2_array(sind)%hydro)
     smallr = sub2_ramparam%smallr
@@ -794,9 +796,11 @@ subroutine sub2_acc_apply(sind, frac, dmtot)
         g%acc_p = g%acc_p + fac*h(key,2:4)*vol
         g%acc_m = g%acc_m + dm
         dmtot   = dmtot + dm
-        b = sub2_keybin(sind, key)                  !! RAMSES cell of the removed gas
-        g%acc_dmbin(b) = g%acc_dmbin(b) + dm
-        g%acc_dpbin(:,b) = g%acc_dpbin(:,b) + fac*h(key,2:4)*vol
+        call sub2_keysplit(sind, key, bw, ww, nw)   !! RAMSES cells of the removed gas
+        do j=1, nw
+            g%acc_dmbin(bw(j))   = g%acc_dmbin(bw(j)) + ww(j)*dm
+            g%acc_dpbin(:,bw(j)) = g%acc_dpbin(:,bw(j)) + ww(j)*fac*h(key,2:4)*vol
+        end do
         !! angular momentum of the accreted gas about the sink (jsink)
         dpm = fac*h(key,2:4)*vol - dm*vs
         r   = sub2_accoff(:,n)
@@ -1405,7 +1409,7 @@ end subroutine sub2_accrete_custom
 !!   first in the next sub-step (thermal), and the accretion stops while it is > 0 (as
 !!   RAMSES Esave).
 !! The changes of mass, momentum and energy are summed per RAMSES cell (fb_du, grid
-!! frame), which RAMSES adds to the same cells (sub2_acc_handover, accrete_sub2), so
+!! frame; a cell across a RAMSES face split by the overlap, sub2_keysplit), which RAMSES adds to the same cells (sub2_acc_handover, accrete_sub2), so
 !! both codes get the same source. Serial (!$omp single), as the accretion.
 subroutine sub2_feedback(sind, dt)
     use sub2_commons
@@ -1417,7 +1421,6 @@ subroutine sub2_feedback(sind, dt)
     integer :: k, n
     real(sub2_dp) :: dm, dmbh, x, eps, c2l, gam, smallr, vol, dx, mfb, e, tb, ej, mtot
     real(sub2_dp), dimension(1:3) :: jhl              !! jhl: jet axis for gload
-    integer, external :: sub2_keybin
     logical :: saved
 
     !$omp single
@@ -1487,11 +1490,19 @@ subroutine sub2_feedback(sind, dt)
     !$omp end single
 
 contains
-    !! bin of the RAMSES cell of interior key kk (host box lattice, sub2_keybin)
-    integer function bin(kk)
+    !! change du (per cell, mass units) of interior key kk to fb_du of the RAMSES cells it
+    !! overlaps, in the shares of the restriction (sub2_keysplit)
+    subroutine addbin(kk, du)
         integer, intent(in) :: kk
-        bin = sub2_keybin(sind, kk)
-    end function bin
+        real(sub2_dp), dimension(1:5), intent(in) :: du
+        integer :: j, nw
+        integer, dimension(1:8) :: bw
+        real(sub2_dp), dimension(1:8) :: ww
+        call sub2_keysplit(sind, kk, bw, ww, nw)
+        do j=1, nw
+            sub2_array(sind)%fb_du(:,bw(j)) = sub2_array(sind)%fb_du(:,bw(j)) + ww(j)*du
+        end do
+    end subroutine addbin
 
     !! internal energy per volume to add to cell key (per volume de), capped at T2maxAGN;
     !! returns what is added, the rest goes to fb_esave
@@ -1509,7 +1520,7 @@ contains
     !! energy e as energy per mass in the sphere r <= r_fb
     subroutine thermal(e)
         real(sub2_dp), intent(in) :: e
-        integer :: n, key, b
+        integer :: n, key
         real(sub2_dp) :: mfb, de
         mfb = 0.0D0
         do n=1, sub2_nfb
@@ -1524,8 +1535,7 @@ contains
             key = sub2_fbkey(n)
             de  = heat(key, e*max(sub2_array(sind)%hydro(key,1), smallr)/mfb)
             sub2_array(sind)%hydro(key,5) = sub2_array(sind)%hydro(key,5) + de
-            b = bin(key)
-            sub2_array(sind)%fb_du(5,b) = sub2_array(sind)%fb_du(5,b) + de*vol
+            call addbin(key, (/0.0D0, 0.0D0, 0.0D0, 0.0D0, de*vol/))
             sub2_array(sind)%fb_e = sub2_array(sind)%fb_e + de*vol
         end do
     end subroutine thermal
@@ -1533,7 +1543,7 @@ contains
     !! bipolar jet of energy e and black-hole mass gain mbh (see above)
     subroutine jet(e, mbh)
         real(sub2_dp), intent(in) :: e, mbh
-        integer :: n, key, b
+        integer :: n, key
         real(sub2_dp) :: jt, rc2, mc, ml, f, rho, ek, eint, ub, eth, psy, norm, mcyl, dz, rr2, dg, de, ub2
         real(sub2_dp), dimension(1:3) :: jh, vs, u, xo
         real(sub2_dp), dimension(1:5) :: u0
@@ -1545,16 +1555,6 @@ contains
         jh = sub2_sinkarray(k)%jaxis/jt
         jhl = jh
         vs = sub2_sinkarray(k)%sink_vel - sub2_array(sind)%vframe        !! sink velocity in the grid frame
-        !! cylinder weights (mass)
-        norm = 0.0D0;  mcyl = 0.0D0
-        do n=1, sub2_nfb
-            xo = sub2_fboff(:,n)
-            dz = sum(xo*jh);  rr2 = sum(xo**2) - dz*dz
-            if(abs(dz) > sub2_fbr .or. rr2 > sub2_jetr**2) cycle
-            rho  = max(sub2_array(sind)%hydro(sub2_fbkey(n),1), smallr)
-            norm = norm + rho*exp(-0.5D0*rr2/sub2_jetr**2)*vol
-            mcyl = mcyl + rho*vol
-        end do
         !! mass loading from the gas of the sphere r <= r_fb (the RAMSES sink cell is the
         !! whole grid; the gas within a few dx is mostly removed by the accretion, and a
         !! small reservoir would cap the loading and raise u_jet)
@@ -1566,7 +1566,7 @@ contains
             if(sum(sub2_fboff(:,n)**2) <= rc2) mc = mc + max(sub2_array(sind)%hydro(sub2_fbkey(n),1), 0.0D0)*vol*gload(n)
         end do
         ml = min(sub2_agn%mload*mbh, 0.25D0*mc)
-        if(ml <= 0.0D0 .or. norm <= 0.0D0) then
+        if(ml <= 0.0D0) then
             call thermal(e)
             return
         end if
@@ -1582,9 +1582,21 @@ contains
             eint = u0(5) - ek
             sub2_array(sind)%hydro(key,1:4) = (1.0D0 - f)*u0(1:4)
             sub2_array(sind)%hydro(key,5)   = eint + (1.0D0 - f)*ek          !! internal energy kept
-            b = bin(key)
-            sub2_array(sind)%fb_du(:,b) = sub2_array(sind)%fb_du(:,b) + (sub2_array(sind)%hydro(key,1:5) - u0)*vol
+            call addbin(key, (sub2_array(sind)%hydro(key,1:5) - u0)*vol)
             sub2_array(sind)%fb_e = sub2_array(sind)%fb_e + (sub2_array(sind)%hydro(key,5) - u0(5))*vol
+        end do
+        !! cylinder weights (mass), from the gas after the loading: weights from the gas
+        !! before it would inject ml(1 - f) and eth(1 - f), not ml and eth, f = ml/mc. The
+        !! cylinder is never empty (r_jet >= dx; the 8 cells around the centre are within
+        !! sqrt(3)/2 dx of it), and rho >= smallr, so norm > 0.
+        norm = 0.0D0;  mcyl = 0.0D0
+        do n=1, sub2_nfb
+            xo = sub2_fboff(:,n)
+            dz = sum(xo*jh);  rr2 = sum(xo**2) - dz*dz
+            if(abs(dz) > sub2_fbr .or. rr2 > sub2_jetr**2) cycle
+            rho  = max(sub2_array(sind)%hydro(sub2_fbkey(n),1), smallr)
+            norm = norm + rho*exp(-0.5D0*rr2/sub2_jetr**2)*vol
+            mcyl = mcyl + rho*vol
         end do
         ub  = sqrt(2.0D0*sub2_agn%f_ek*e/ml)
         eth = (1.0D0 - sub2_agn%f_ek)*e
@@ -1611,8 +1623,7 @@ contains
             sub2_array(sind)%hydro(key,5)   = eint + ub2
             de  = heat(key, ek + 0.5D0*dg*sum(u**2) + eth*rho/mcyl - ub2)
             sub2_array(sind)%hydro(key,5)   = sub2_array(sind)%hydro(key,5) + de
-            b = bin(key)
-            sub2_array(sind)%fb_du(:,b) = sub2_array(sind)%fb_du(:,b) + (sub2_array(sind)%hydro(key,1:5) - u0)*vol
+            call addbin(key, (sub2_array(sind)%hydro(key,1:5) - u0)*vol)
             sub2_array(sind)%fb_e = sub2_array(sind)%fb_e + (sub2_array(sind)%hydro(key,5) - u0(5))*vol
         end do
     end subroutine jet

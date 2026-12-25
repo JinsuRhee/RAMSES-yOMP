@@ -42,9 +42,8 @@ subroutine t9_diag(ilevel)
   integer :: info
   real(dp), dimension(1:3,1:sub2_nbin) :: pts
   real(dp), dimension(1:sub2_nbin) :: fb, mb
-  real(dp) :: mrf, msf, mrp, msp, dv3
+  real(dp) :: mrf, msf, mrp, msp, dv3, dmis
   integer :: nfull, ilb
-  integer, external :: sub2_keybin
   integer :: ib
   logical, save :: ex2 = .false.
   integer, dimension(1:nvector) :: ci, cl
@@ -221,7 +220,7 @@ subroutine t9_diag(ilevel)
 
   !! Covered mass (one rank, live modes): per grid t, sink id, RAMSES mass of the
   !! covered parts sum_b f_b rho_b V_b (f_b: grid interior cells binned by RAMSES cell,
-  !! as sub2_keybin/sub2_acc_points), SUB2 grid mass, total gas mass of nlevelmax
+  !! as the restriction, sub2_acc_points), SUB2 grid mass, total gas mass of nlevelmax
   if(sub2_bc_islive .and. ncpu == 1 .and. sub2_ndim == 3) then
      if(.not. ex2) then
         inquire(file='t9_sync.txt', exist=ex2)
@@ -251,12 +250,13 @@ subroutine t9_diag(ilevel)
         if(all(fb <= 0.0d0)) cycle                             !! before the first sync
         vol = sub2_info%lcell**3                               !! RAMSES cell of the SUB2 level
         mcov = 0.0d0
-        mrf = 0.0d0; msf = 0.0d0; mrp = 0.0d0; msp = 0.0d0; nfull = 0
+        mrf = 0.0d0; msf = 0.0d0; mrp = 0.0d0; msp = 0.0d0; nfull = 0; dmis = 0.0d0
         do ib=1, sub2_nbin
            if(fb(ib) <= 0.0d0) cycle
            xp(1,1:3) = pts(1:3,ib)
            call get_cell_index(ci, cl, xp, nlevelmax, 1)
            mcov = mcov + fb(ib)*uold(ci(1),1)*vol
+           dmis = dmis + abs(fb(ib)*uold(ci(1),1)*vol - mb(ib))
            if(fb(ib) >= 1.0d0 - 1.0d-9) then
               nfull = nfull + 1
               mrf = mrf + uold(ci(1),1)*vol
@@ -268,9 +268,10 @@ subroutine t9_diag(ilevel)
         end do
         write(ilun,'(es22.14,i6,7es24.16)') t - dtnew(ilevel), sub2_array(ig)%sink_id, mcov, &
              & sub2_array(ig)%mass_tot, mgas, sub2_rsdu
-        !! per kind of bin: cells the box covers whole (all faces SUB2: must agree) and in part
+        !! per kind of bin: cells the box covers whole (all faces SUB2: must agree) and in part:
+        !! t id nfull M_RAMSES(whole) M_SUB2(whole) f_b M_RAMSES(part) M_SUB2(part) sum_b |f_b M_b - M_S,b|
         open(newunit=ilb, file='t9_bins.txt', status='unknown', position='append', action='write')
-        write(ilb,'(es22.14,i6,i4,4es24.16)') t - dtnew(ilevel), sub2_array(ig)%sink_id, nfull, mrf, msf, mrp, msp
+        write(ilb,'(es22.14,i6,i4,5es24.16)') t - dtnew(ilevel), sub2_array(ig)%sink_id, nfull, mrf, msf, mrp, msp, dmis
         close(ilb)
      end do
      close(ilun)

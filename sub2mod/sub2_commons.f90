@@ -113,8 +113,9 @@ module sub2_commons
         !!   acc_dmstep   : mass removed and not yet taken by RAMSES (added every fine step,
         !!                  handed over by sub2_acc_handover, set to 0 by sub2_acc_take)
         !!   acc_mdotstep : mean rate of the last fine step (removed mass / dt)
-        !!   acc_dmbin(b) : acc_dmstep split by the RAMSES cell (of the SUB2 level) the removed
-        !!                  gas lies in, bin b of the box lattice (sub2_bin)
+        !!   acc_dmbin(b) : acc_dmstep split over the RAMSES cells (of the SUB2 level) the
+        !!                  removed gas lies in, by the overlap of each grid cell
+        !!                  (sub2_keysplit), bin b of the box lattice (sub2_bin)
         !!   acc_mdotmax  : upper limit of the rate from RAMSES (Eddington; 0 while RAMSES
         !!                  holds back accretion, Esave /= 0); < 0 = none. Set every fine step.
         real(sub2_dp) :: acc_m = 0.0D0, acc_mdot = 0.0D0, acc_rho = 0.0D0, acc_c2 = 0.0D0, acc_v2 = 0.0D0
