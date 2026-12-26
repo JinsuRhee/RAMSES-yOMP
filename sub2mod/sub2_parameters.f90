@@ -30,6 +30,25 @@ module sub2_parameters
     real(kind(1.0D0)) ::sub2_ic_rc = 0.1D0          ! core radius rc in units of the grid box length (type 1)
     real(kind(1.0D0)) ::sub2_ic_alpha = 2.0D0       ! slope alpha (type 1)
 
+    !! Fill of a new grid (sub2_set_ic, sub2_set_ghost_live); needs live RAMSES cells
+    !! (sub2_bc_islive), the host-cell fill above otherwise
+    !!   'recon' : once the RAMSES cells overlapping the box are all at the SUB2 level
+    !!             (first fine step, usually), every interior cell is filled again from
+    !!             the RAMSES cell of the box lattice that holds its centre: linear in
+    !!             (rho, v', P) with the limited slopes of sub2_slope_type > 0 (the limiter
+    !!             of sub2_godunov), the mean velocity and pressure of the cell shifted so
+    !!             that its averages of mass, momentum and energy are the cell values (the
+    !!             kinetic energy of the velocity slopes comes from the internal energy);
+    !!             rho, P >= 0.1 of the cell values (smaller velocity slopes where the
+    !!             internal energy is short); the cell value with sub2_slope_type = 0 or
+    !!             livebc1. Sink frame. sub2_ic_type still weights the density (velocity
+    !!             and specific energy kept). Until then the host-cell fill above. Active mode:
+    !!             sub2_ic_match takes the covered mass of every RAMSES cell from the same
+    !!             linear density (also after a level change).
+    !!   'host'  : the host-cell fill above only; sub2_ic_match takes the cell density
+    !!             uniform
+    character(len=8) ::sub2_ic_fill = 'recon'
+
     !! Boundary condition of the sub2 grid (debug switch)
     !!   'livebc1'  : from the surrounding RAMSES cells; ghost phi from the RAMSES
     !!                cell that contains it, phi_c - f_c.(x - x_c)
@@ -484,7 +503,7 @@ module sub2_parameters
     integer, parameter::sub2_dp = kind(1.0D0)  ! Double precision
 
     namelist/sub2_params/sub2_on,sub2_debug,sub2_nn,sub2_ndim,sub2_smbh,sub2_star, &
-        & sub2_ic_type,sub2_ic_rc,sub2_ic_alpha, &
+        & sub2_ic_type,sub2_ic_rc,sub2_ic_alpha,sub2_ic_fill, &
         & sub2_debug_bc, sub2_bc_massnb, sub2_mp_lmax, sub2_mp_exact, sub2_bc_tinterp, sub2_bc_atm, sub2_bc_deplete, sub2_restart_dir, &
         & sub2_poisson_type, sub2_poisson_tol, sub2_poisson_maxiter, sub2_poisson_every, sub2_time_integ, &
         & sub2_riemann, sub2_slope_type, &

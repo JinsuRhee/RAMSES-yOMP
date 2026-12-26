@@ -507,6 +507,15 @@ subroutine sub2_init_readparam()
         call sub2_cleanstop()
     end if
 
+    !! fill of a new grid
+    select case(trim(adjustl(sub2_ic_fill)))
+    case('recon', 'host')
+        sub2_ic_fill = trim(adjustl(sub2_ic_fill))
+    case default
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_ic_fill must be recon or host', 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end select
+
     select case(trim(adjustl(sub2_debug_bc)))
     case('livebc', 'livebc1')
         sub2_bc_mode = sub2_bc_live1

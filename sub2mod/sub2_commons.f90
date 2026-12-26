@@ -103,6 +103,10 @@ module sub2_commons
         !! covers (sub2_ic_match, first fine step with all of them at nlevelmax).
         !! Kept with the accretion state (sub2_acc_pack, value 20).
         logical :: ic_fix = .false.
+        !! sub2_ic_fill = 'recon': a new grid still holding the host-cell fill, filled again
+        !! from the RAMSES cells of the box lattice (sub2_set_ghost_live, first fine step
+        !! with all of them at the SUB2 level). Packed with ic_fix (value 20: 1 ic_fix + 2 ic_fill).
+        logical :: ic_fill = .false.
 
         !! Accretion (sub2_accrete, sub2_accretion = 'bondi'):
         !!   acc_m, acc_p : mass and momentum (sink frame) removed from the grid since its

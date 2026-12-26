@@ -1,7 +1,7 @@
 # SUB2 TODO
 
 Same list as the manual (`note/sections/todo.tex`, which has the details and the test
-references). Updated 2026-12-21.
+references). Updated 2026-12-26.
 
 ## Before the stable version
 
@@ -33,17 +33,16 @@ references). Updated 2026-12-21.
 ## Coupling (active mode)
 
 - **Grid initialisation** (`sub2_set_ic`, `sub2_ic_match`)
-  - A new grid takes the velocity and the specific energy of the host cell everywhere;
-    `sub2_ic_match` then scales the mass per RAMSES cell but keeps them. Where the box
-    overlaps other cells (B > L, sink off the cell centre), their covered parts get the
-    host velocity and temperature at the first restriction (weight omega_b), a jump
-    where neighbouring cells differ (disc edge, shock). Fill per RAMSES cell of the box
-    lattice instead (v and e of each overlapped cell, or a slope-limited interpolation
-    as for the ghosts), with the bins of the mass matching. Related: jsink under
-    Accretion (a new grid has no rotation below the cell size).
-  - s_b is kept in [1/2, 2]: a cell less than half or more than twice as dense as the
-    host is not matched fully and the rest of its difference stays constant (logged by
-    `sub2_ic_match`); the per-cell fill above would start close to s_b = 1.
+  - Done 2026-12-26: `sub2_ic_fill = 'recon'` (default) fills a new grid again from the
+    overlapped RAMSES cells once they are at the SUB2 level: linear in (rho, v', P),
+    limited slopes as the ghosts, centre values that keep the mass, momentum and energy
+    of each cell; the mass matching uses the same linear density. Rotating test: the
+    grid keeps 89-105 % of the angular momentum (host fill 7-20 %), s_b - 1 within 1e-2.
+  - Open: the slopes come from the cell values only (no RAMSES gradient of a coarser
+    level); a box with cells below the SUB2 level waits with the host fill.
+  - s_b is kept in [1/2, 2]: with the host fill a cell less than half or more than twice
+    as dense as the host is not matched fully and the rest of its difference stays
+    constant (logged by `sub2_ic_match`); with 'recon' s_b starts close to 1.
 - **Cells the box covers in part**
   - Ghost values: the ghosts take the mean state of a RAMSES cell, which holds the
     grid gas of its covered part too (infall piles mass there, a blow-out empties it).
@@ -56,11 +55,10 @@ references). Updated 2026-12-21.
     takes phi_b of the source on its own rank). Needs the sum of the shares of all grids
     of the cell (one more reduction, or the shares in `sub2_srcdu`).
 - **Accretion**
-  - jsink of the SUB2 sinks (angular momentum of the accreted gas, `acc_jg`): (1) a new
-    grid starts from the mean of one RAMSES cell, so it has no rotation below the cell
-    size; the first coarse steps accrete non-rotating gas and jsink points elsewhere
-    (rotating test J2: 40-140 deg from the axis for t <= 0.06, 4-10 deg later).
-    Initialise the grid with the RAMSES slopes. (2) With almost no accretion in the
+  - jsink of the SUB2 sinks (angular momentum of the accreted gas, `acc_jg`): (1) done
+    2026-12-26 with `sub2_ic_fill = 'recon'` (a host-filled grid had no rotation below
+    the cell size; rotating test J2, t <= 0.06: 5-39 deg from the axis, host fill
+    40-172 deg). (2) With almost no accretion in the
     window (feedback-evacuated grid, test J3) jsink is the random direction of a tiny
     mass; a threshold (keep jsink below some accreted mass) could avoid it.
   - MC tracers: not handled by SUB2. They do not follow the gas accreted through SUB2,

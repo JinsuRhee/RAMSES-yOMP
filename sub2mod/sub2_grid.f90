@@ -337,7 +337,7 @@ end subroutine sub2_write_aux
 !################################################################
 !! Accretion state of sub2_array(sind) <-> flat array (restart, move):
 !!   acc_m, acc_p(1:3), acc_mdot, acc_rho, acc_c2, acc_v2, acc_r2k, acc_dmstep, acc_mdotstep,
-!!   acc_dmbin(1:nb), ic_fix, fb_ewait, fb_esave, fb_ejet, fb_mjet, fb_du(1:5 nb), fb_mdef,
+!!   acc_dmbin(1:nb), ic_fix + 2 ic_fill, fb_ewait, fb_esave, fb_ejet, fb_mjet, fb_du(1:5 nb), fb_mdef,
 !!   acc_dpbin(1:3 nb)   (nb = sub2_nbin; sub2_naccv = 17 + 9 nb)
 subroutine sub2_acc_pack(sind, a)
     use sub2_commons
@@ -348,7 +348,7 @@ subroutine sub2_acc_pack(sind, a)
 
     associate(g => sub2_array(sind))
     a = (/g%acc_m, g%acc_p(1), g%acc_p(2), g%acc_p(3), g%acc_mdot, g%acc_rho, g%acc_c2, g%acc_v2, g%acc_r2k, &
-        & g%acc_dmstep, g%acc_mdotstep, g%acc_dmbin, merge(1.0D0, 0.0D0, g%ic_fix), &
+        & g%acc_dmstep, g%acc_mdotstep, g%acc_dmbin, merge(1.0D0, 0.0D0, g%ic_fix) + merge(2.0D0, 0.0D0, g%ic_fill), &
         & g%fb_ewait, g%fb_esave, g%fb_ejet, g%fb_mjet, reshape(g%fb_du, (/5*sub2_nbin/)), g%fb_mdef, &
         & reshape(g%acc_dpbin, (/3*sub2_nbin/))/)
     end associate
@@ -375,7 +375,8 @@ subroutine sub2_acc_unpack(sind, a)
     g%acc_mdotstep = a(11)
     g%acc_dmbin    = a(12:11+sub2_nbin)
     i0 = 11 + sub2_nbin
-    g%ic_fix       = a(i0+1) > 0.5D0
+    g%ic_fix       = mod(nint(a(i0+1)), 2) == 1
+    g%ic_fill      = nint(a(i0+1)) >= 2
     g%fb_ewait     = a(i0+2)
     g%fb_esave     = a(i0+3)
     g%fb_ejet      = a(i0+4)
@@ -408,6 +409,9 @@ end subroutine sub2_acc_unpack
 !!   rebuilt from e (their kinetic energy is not turned into heat).
 !!   Ghost cells get the same formula (placeholder until the boundary routine
 !!   fills them). phi = 0 (set by the Poisson solver). mass_tot = interior mass.
+!!   sub2_ic_fill = 'recon' (live boundary): this fill is a placeholder too; the
+!!   interior is filled again from the RAMSES cells of the box lattice once they are
+!!   all at the SUB2 level (ic_fill, sub2_set_ghost_live).
 subroutine sub2_set_ic(sind, sinkind)
     use sub2_commons
     implicit none
@@ -416,8 +420,10 @@ subroutine sub2_set_ic(sind, sinkind)
 
     !! Local variables
     integer :: key, idim
-    real(sub2_dp) :: rho_host, eint, rc2, wsum, wnorm, vol, mass, rho, ekin_sp
+    real(sub2_dp) :: rho_host, eint, wnorm, vol, mass, rho, ekin_sp
     real(sub2_dp), dimension(1:3) :: vel
+    real(sub2_dp), external :: sub2_ic_weight, sub2_ic_wnorm
+    logical, external :: sub2_is_interior
 
     !! Host cell primitive quantities
     rho_host = sub2_sinkarray(sinkind)%cell_u(1)
@@ -430,57 +436,94 @@ subroutine sub2_set_ic(sind, sinkind)
     sub2_array(sind)%vframe    = sub2_sinkarray(sinkind)%sink_vel(1:3)
     sub2_array(sind)%vframe_ok = .true.
     sub2_array(sind)%ic_fix    = sub2_active          !! matched to the RAMSES cells later
+    sub2_array(sind)%ic_fill   = sub2_bc_islive .and. trim(sub2_ic_fill) == 'recon'
     ekin_sp  = 0.5D0*sum(vel(1:sub2_ndim)**2)           !! specific kinetic energy of the kept components
 
-    rc2 = (sub2_ic_rc*sub2_info%boxlen)**2
-
     !! Normalization: <w> over the interior cells = 1
-    wsum = 0.0D0
-    !$omp parallel do private(key) reduction(+:wsum) schedule(static)
-    do key=1, sub2_info%ntot
-        if(is_interior(key)) wsum = wsum + weight(key)
-    end do
-    !$omp end parallel do
-    wnorm = dble(sub2_nn)**sub2_ndim/wsum
+    wnorm = sub2_ic_wnorm()
 
     !! Fill (interior + ghost)
     vol  = sub2_info%dx**sub2_ndim
     mass = 0.0D0
     !$omp parallel do private(key,idim,rho) reduction(+:mass) schedule(static)
     do key=1, sub2_info%ntot
-        rho = rho_host*weight(key)*wnorm
+        rho = rho_host*sub2_ic_weight(key)*wnorm
         sub2_array(sind)%hydro(key,1) = rho
         do idim=1, sub2_ndim
             sub2_array(sind)%hydro(key,1+idim) = rho*vel(idim)
         end do
         sub2_array(sind)%hydro(key,sub2_ndim+2) = rho*(eint + ekin_sp)
-        if(is_interior(key)) mass = mass + rho*vol
+        if(sub2_is_interior(key)) mass = mass + rho*vol
     end do
     !$omp end parallel do
 
     sub2_array(sind)%phi      = 0.0D0
     sub2_array(sind)%mass_tot = mass
 
-contains
-    !! Mass weight of cell key
-    real(sub2_dp) function weight(k)
-        integer, intent(in) :: k
-        select case(sub2_ic_type)
-        case(1)
-            weight = (1.0D0 + sub2_dist2(k)/rc2)**(-sub2_ic_alpha)
-        case default
-            weight = 1.0D0
-        end select
-    end function weight
-
-    !! .true. if cell key is an interior cell (not a ghost cell)
-    logical function is_interior(k)
-        integer, intent(in) :: k
-        is_interior = sub2_key1tox(k) >= 1 .and. sub2_key1tox(k) <= sub2_nn .and. &
-                    & sub2_key1toy(k) >= 1 .and. sub2_key1toy(k) <= sub2_nn .and. &
-                    & sub2_key1toz(k) >= 1 .and. sub2_key1toz(k) <= sub2_nn
-    end function is_interior
 end subroutine sub2_set_ic
+!! Mass weight of cell key in a new grid (sub2_ic_type): 1, or (1 + r^2/rc^2)^(-alpha)
+real(kind(1.0D0)) function sub2_ic_weight(key)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: key
+    select case(sub2_ic_type)
+    case(1)
+        sub2_ic_weight = (1.0D0 + sub2_dist2(key)/(sub2_ic_rc*sub2_info%boxlen)**2)**(-sub2_ic_alpha)
+    case default
+        sub2_ic_weight = 1.0D0
+    end select
+end function sub2_ic_weight
+!! 1/<w> over the interior cells (sub2_ic_weight)
+real(kind(1.0D0)) function sub2_ic_wnorm()
+    use sub2_commons
+    implicit none
+    integer :: key
+    real(sub2_dp) :: wsum
+    real(sub2_dp), external :: sub2_ic_weight
+    logical, external :: sub2_is_interior
+    sub2_ic_wnorm = 1.0D0
+    if(sub2_ic_type == 0) return
+    wsum = 0.0D0
+    !$omp parallel do private(key) reduction(+:wsum) schedule(static)
+    do key=1, sub2_info%ntot
+        if(sub2_is_interior(key)) wsum = wsum + sub2_ic_weight(key)
+    end do
+    !$omp end parallel do
+    sub2_ic_wnorm = dble(sub2_nn)**sub2_ndim/wsum
+end function sub2_ic_wnorm
+!! .true. if cell key is an interior cell (not a ghost cell)
+logical function sub2_is_interior(key)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: key
+    sub2_is_interior = sub2_key1tox(key) >= 1 .and. sub2_key1tox(key) <= sub2_nn .and. &
+                     & sub2_key1toy(key) >= 1 .and. sub2_key1toy(key) <= sub2_nn .and. &
+                     & sub2_key1toz(key) >= 1 .and. sub2_key1toz(key) <= sub2_nn
+end function sub2_is_interior
+!! .true. when the RAMSES records kb0:kb1 that overlap the box are all at the SUB2 level
+!! (sub2_ic_match, the 'recon' fill of sub2_set_ghost_live)
+logical function sub2_ic_ready(kb0, kb1)
+    use sub2_commons
+    implicit none
+    integer, intent(in) :: kb0, kb1
+    integer :: kb, d
+    real(sub2_dp) :: hl, vol, ov
+    hl = 0.5D0*sub2_info%boxlen
+    sub2_ic_ready = .true.
+    do kb=kb0, kb1
+        vol = 1.0D0
+        do d=1, 3
+            ov  = min(sub2_bc(sub2_bc_x+d-1, kb) + 0.5D0*sub2_bc(sub2_bc_dx, kb), hl) &
+                & - max(sub2_bc(sub2_bc_x+d-1, kb) - 0.5D0*sub2_bc(sub2_bc_dx, kb), -hl)
+            vol = vol*max(ov, 0.0D0)
+        end do
+        if(vol <= 1.0D-12*sub2_info%boxlen**3) cycle
+        if(nint(sub2_bc(sub2_bc_lev, kb)) < sub2_lev) then
+            sub2_ic_ready = .false.
+            return
+        end if
+    end do
+end function sub2_ic_ready
 !################################################################
 !################################################################
 !################################################################
@@ -492,8 +535,11 @@ end subroutine sub2_set_ic
 !!   may refine that cell afterwards (sink_refine, AMR), and the refined cells hold
 !!   another split of the parent mass. The transport exchange keeps the difference
 !!   of every RAMSES cell constant, so it is removed here, per RAMSES cell b of the
-!!   box lattice: M_R(b) = sum over the overlapping records in b of rho_c V(cell ^ box)
-!!   (uniform density in a cell, the only split RAMSES knows), M_S(b) the grid mass in
+!!   box lattice: M_R(b) = sum over the overlapping records in b of the mass of the
+!!   covered part, V(cell ^ box) rho(centroid of cell ^ box) with the linear density
+!!   rho_c + g_c . (x - x_c)/L of the record (g = rsl: the limited slopes of the
+!!   'recon' fill, 0 = uniform, the only split RAMSES itself knows; rho kept in
+!!   [0.1 rho_c, rho_c L^3/V] as the positivity of the ghost reconstruction), M_S(b) the grid mass in
 !!   b with the split of sub2_sync_collect (sub2_lsplit). Every interior cell is
 !!   scaled by s_c = sum_b w_b(c) s_b (velocity and specific energy unchanged), the
 !!   s_b found by a fixed-point iteration (cells across a RAMSES face couple
@@ -502,11 +548,12 @@ end subroutine sub2_set_ic
 !!   parts of grid cells and cannot be matched on its own: it keeps s_b = 1 (its
 !!   difference, at most the sliver mass, stays constant). s_b is kept in [1/2, 2].
 !!   Waits (ic_fix kept) while an overlapping cell is coarser than the SUB2 level.
-subroutine sub2_ic_match(sind, kb0, kb1)
+subroutine sub2_ic_match(sind, kb0, kb1, rsl)
     use sub2_commons
     implicit none
 
     integer, intent(in) :: sind, kb0, kb1
+    real(sub2_dp), dimension(1:3, kb0:kb1), intent(in) :: rsl     !! density slopes of the records (per cell width)
     integer, parameter :: nb = sub2_nbin
     integer :: kb, d, key, it, ic, k, j, nw, b
     integer, dimension(1:3) :: o, rl
@@ -515,14 +562,17 @@ subroutine sub2_ic_match(sind, kb0, kb1)
     real(sub2_dp), dimension(1:sub2_npl,1:3) :: pf
     integer, dimension(1:8) :: bw
     real(sub2_dp), dimension(1:8) :: ww
-    real(sub2_dp) :: lf, hl, ov, vol, err, sc, mrt, mst
+    real(sub2_dp) :: lf, hl, ov, vol, err, sc, mrt, mst, lo, hi, rc, rcov
+    real(sub2_dp), parameter :: posfrac = 0.1D0         !! as reconstruct (sub2_set_ghost_live)
     real(sub2_dp), dimension(1:3) :: xk
     real(sub2_dp), dimension(1:nb) :: mr, ms, sb
     real(sub2_dp), dimension(0:sub2_nl-1,1:3) :: nside
     logical, dimension(1:nb) :: ctl
     integer, external :: sub2_sink_entry
+    logical, external :: sub2_ic_ready
     character(len=160) :: msg
 
+    if(.not. sub2_ic_ready(kb0, kb1)) return                       !! not refined yet: later
     lf = sub2_info%boxlen
     hl = 0.5D0*lf
     k  = sub2_sink_entry(sind)
@@ -547,18 +597,23 @@ subroutine sub2_ic_match(sind, kb0, kb1)
     mr = 0.0D0
     do kb=kb0, kb1
         xk = sub2_bc(sub2_bc_x:sub2_bc_x+2, kb)
-        vol = 1.0D0
+        rc = sub2_bc(sub2_bc_u, kb)
+        vol  = 1.0D0
+        rcov = rc
         do d=1, 3
-            ov  = min(xk(d) + 0.5D0*sub2_bc(sub2_bc_dx, kb), hl) - max(xk(d) - 0.5D0*sub2_bc(sub2_bc_dx, kb), -hl)
-            vol = vol*max(ov, 0.0D0)
+            lo   = max(xk(d) - 0.5D0*sub2_bc(sub2_bc_dx, kb), -hl)
+            hi   = min(xk(d) + 0.5D0*sub2_bc(sub2_bc_dx, kb), hl)
+            ov   = hi - lo
+            vol  = vol*max(ov, 0.0D0)
+            rcov = rcov + rsl(d,kb)*(0.5D0*(lo + hi) - xk(d))/sub2_bc(sub2_bc_dx, kb)
         end do
         if(vol <= 1.0D-12*lf**3) cycle
-        if(nint(sub2_bc(sub2_bc_lev, kb)) < sub2_lev) return               !! not refined yet: later
+        rcov = min(max(rcov, posfrac*rc), rc*sub2_bc(sub2_bc_dx, kb)**3/vol)
         do d=1, 3
             rl(d) = min(max(sub2_rof(xk(d), pf(:,d)), 0), sub2_nl-1)
         end do
         b = sub2_bin(rl)
-        mr(b) = mr(b) + sub2_bc(sub2_bc_u, kb)*vol
+        mr(b) = mr(b) + rcov*vol
     end do
     sub2_array(sind)%ic_fix = .false.
 
@@ -743,12 +798,18 @@ end subroutine sub2_frame_update
 !!   (xlo, xhi]), velocities converted to the sink rest frame (sub2_ramses_to_hydro).
 !!     livebc1          : injection (the cell value; first order, gslope = 0)
 !!     lattice modes    : with sub2_slope_type > 0, limited linear reconstruction
-!!                        in primitive variables (ghost_reconstruct): slopes from
+!!                        in primitive variables (reconstruct): slopes from
 !!                        the two lattice neighbours per dimension (the limiter of
 !!                        sub2_godunov), ghost = value at its centre, gslope = slope
 !!                        per SUB2 cell width (used by the MUSCL step at the boundary)
 !!   bflux and gslope are reset here (bflux: fluxes through the boundary faces
 !!   accumulated by sub2_godunov during the fine step).
+!!   New grid (ic_fill, sub2_ic_fill = 'recon'): once the RAMSES cells overlapping the
+!!   box are all at the SUB2 level, the interior cells are filled from the record that
+!!   holds their centre, linear in (rho, v', P) with limited slopes and the cell averages
+!!   of mass, momentum and energy kept (fill_slopes; the cell value with livebc1), times
+!!   the sub2_ic_type weight; then (active mode, ic_fix) sub2_ic_match with the density
+!!   slopes of the fill.
 !!
 !!   Potential (Dirichlet boundary of the Poisson solver), sub2_bc_mode:
 !!     livebc1 : phi_c - f_c . (r - r_c) of the cell that contains r
@@ -795,6 +856,13 @@ subroutine sub2_set_ghost_live(sind)
     real(sub2_dp), dimension(1:4,1:3) :: w
     real(sub2_dp), dimension(1:sub2_nhydro) :: h
     real(sub2_dp), dimension(:), allocatable :: pv          !! phi at the records (minus S_R for splitbc, sinkbc)
+    real(sub2_dp), dimension(1:5,1:3) :: slo
+    real(sub2_dp), dimension(:,:), allocatable :: rsl       !! density slopes of the records (sub2_ic_match)
+    real(sub2_dp), dimension(:,:,:), allocatable :: csl     !! primitive slopes of the records (new grid)
+    real(sub2_dp), dimension(:,:), allocatable :: qcs       !! primitive centre states of the records (new grid)
+    logical :: lsl                                          !! new grid: fill with slopes
+    logical :: lready
+    logical, external :: sub2_ic_ready
 
     kb0 = sub2_bc_off(sind) + 1
     kb1 = sub2_bc_off(sind+1)
@@ -808,8 +876,8 @@ subroutine sub2_set_ghost_live(sind)
         call sub2_log('no RAMSES cells received for this grid', 'sub2_set_ghost_live')
         call sub2_cleanstop()
     end if
-    !! active mode, new grid: its mass to that of the covered RAMSES cells
-    if(sub2_array(sind)%ic_fix) call sub2_ic_match(sind, kb0, kb1)
+    lready = .false.
+    if(sub2_array(sind)%ic_fill .or. sub2_array(sind)%ic_fix) lready = sub2_ic_ready(kb0, kb1)
 
     !! cooling: metallicity of the grid, averaged over the RAMSES cells overlapping the box
     !! with the mass of grid gas each holds: the covered volume times the cell density, or
@@ -820,6 +888,9 @@ subroutine sub2_set_ghost_live(sind)
     end if
 
     if(sub2_bc_mode == sub2_bc_live1) then
+        !! new grid: interior from the RAMSES cells (cell values), then its mass to theirs
+        call new_grid()
+
         !$omp parallel do private(n,key,r,kb,ifound,half,h) reduction(+:nmiss) schedule(static)
         do n=1, sub2_nghost
             key = sub2_ghostkey(n)
@@ -871,6 +942,11 @@ subroutine sub2_set_ghost_live(sind)
             call sub2_cleanstop()
         end if
 
+        !! new grid: interior from the reconstruction of the RAMSES cells (cell averages
+        !! of mass, momentum and energy kept); active mode: its mass to that of the covered RAMSES cells with the same linear
+        !! density (before the potential boundary uses the grid mass)
+        call new_grid()
+
         !! Stencil size per dimension (1 in the inactive dimensions)
         ns  = 3
         if(sub2_bc_mode == sub2_bc_live3 .or. sub2_bc_mode == sub2_bc_split3 .or. &
@@ -911,7 +987,7 @@ subroutine sub2_set_ghost_live(sind)
         pv = sub2_bc(sub2_bc_phi, kb0:kb1)
         if(sub2_bc_issplit) call sub2_split_self(sind, kb0, kb1, xref, pv, nbe)
 
-        !$omp parallel do private(n,key,r,m,m0,d,t,w,ph,a,b,c,kr,h) reduction(+:nmiss) schedule(static)
+        !$omp parallel do private(n,key,r,m,m0,d,t,w,ph,a,b,c,kr,h,slo) reduction(+:nmiss) schedule(static)
         do n=1, sub2_nghost
             key = sub2_ghostkey(n)
             call ghost_r(key, r)
@@ -931,7 +1007,10 @@ subroutine sub2_set_ghost_live(sind)
             !! MUSCL: limited slopes of the primitive variables from the neighbouring
             !! RAMSES cells; the ghost value is the linear reconstruction at its centre
             !! and gslope the slope per SUB2 cell width (sub2_godunov)
-            if(sub2_slope_type > 0) call ghost_reconstruct(n, kr, m, r, h)
+            if(sub2_slope_type > 0) then
+                call reconstruct(kr, m, r, h, slo)
+                sub2_array(sind)%gslope(n, 1:sub2_nhydro, 1:sub2_ndim) = slo(1:sub2_nhydro, 1:sub2_ndim)*sub2_info%dx/lf
+            end if
             if(sub2_bc_atm) call ghost_atm(n, r, h)
             sub2_array(sind)%hydro(key, 1:sub2_nhydro) = h
 
@@ -1045,19 +1124,24 @@ contains
             & qq(1)*sub2_ramparam%smallp)
     end subroutine labprim
 
-    !! Linear reconstruction of the RAMSES cells at the ghost n (record kr, lattice
-    !! index mm, centre rr relative to the sink): hh in, reconstructed out (sink frame)
-    subroutine ghost_reconstruct(nn, kr0, mm, rr, hh)
-        integer, intent(in) :: nn, kr0
+    !! Linear reconstruction of the RAMSES cells at rr (centre of a ghost or of an
+    !! interior cell relative to the sink) in record kr0 (lattice index mm): hh in (the
+    !! cell value, sink frame), reconstructed out; slo = limited slopes of the primitive
+    !! variables per RAMSES cell width (0 where a neighbour is missing, scaled by the
+    !! positivity limit)
+    subroutine reconstruct(kr0, mm, rr, hh, slo)
+        integer, intent(in) :: kr0
         integer, dimension(1:3), intent(in) :: mm
         real(sub2_dp), dimension(1:3), intent(in) :: rr
         real(sub2_dp), dimension(1:sub2_nhydro), intent(inout) :: hh
+        real(sub2_dp), dimension(1:5,1:3), intent(out) :: slo
         real(sub2_dp), dimension(1:5) :: q0, qm, qp, sl, hx, q0w
         integer, dimension(1:3) :: mn
         integer :: dd, iv, km, kp, nv, ie
         real(sub2_dp) :: off, a, b, gm1, ek, th
         real(sub2_dp), parameter :: posfrac = 0.1D0     !! positivity: rho, P >= posfrac of the cell value
         nv = sub2_nhydro;  ie = sub2_ndim + 2;  gm1 = sub2_ramparam%gamma - 1.0D0
+        slo = 0.0D0
         call prim(hh, q0)
         q0w = q0
         do dd=1, sub2_ndim
@@ -1082,7 +1166,7 @@ contains
             end do
             off = (rr(dd) - sub2_bc(sub2_bc_x+dd-1, kr0))/lf          !! in RAMSES cell widths
             q0w(1:nv) = q0w(1:nv) + sl(1:nv)*off
-            sub2_array(sind)%gslope(nn, 1:nv, dd) = sl(1:nv)*sub2_info%dx/lf
+            slo(1:nv, dd) = sl(1:nv)
         end do
         !! Positivity of rho and P: the slopes are limited per dimension, so off a corner of
         !! the cell (|off| ~ 1/2 in every dimension) their sum can exceed q0 (rho < 0 ->
@@ -1092,7 +1176,7 @@ contains
             if(q0w(iv) < posfrac*q0(iv)) then
                 th = (1.0D0 - posfrac)*q0(iv)/(q0(iv) - q0w(iv))
                 q0w(iv) = q0(iv) + th*(q0w(iv) - q0(iv))
-                sub2_array(sind)%gslope(nn, iv, 1:sub2_ndim) = th*sub2_array(sind)%gslope(nn, iv, 1:sub2_ndim)
+                slo(iv, 1:sub2_ndim) = th*slo(iv, 1:sub2_ndim)
             end if
         end do
         !! back to conservative variables (floors as in sub2_godunov)
@@ -1103,7 +1187,186 @@ contains
             hh(1+dd) = q0w(1)*q0w(1+dd);  ek = ek + q0w(1+dd)**2
         end do
         hh(ie) = q0w(ie)/gm1 + 0.5D0*q0w(1)*ek
-    end subroutine ghost_reconstruct
+    end subroutine reconstruct
+
+    !! New grid (ic_fill) and mass matching (ic_fix), once the RAMSES cells overlapping the
+    !! box are all at the SUB2 level (lready); the density slopes of the fill are those of
+    !! the covered masses (0 = uniform: 'host', livebc1, sub2_slope_type = 0)
+    subroutine new_grid()
+        if(.not. lready) return
+        if(.not. (sub2_array(sind)%ic_fill .or. sub2_array(sind)%ic_fix)) return
+        allocate(csl(1:5, 1:3, kb0:kb1), qcs(1:5, kb0:kb1))
+        csl = 0.0D0
+        qcs = 0.0D0
+        lsl = sub2_bc_mode /= sub2_bc_live1 .and. trim(sub2_ic_fill) == 'recon' .and. sub2_slope_type > 0
+        if(lsl) call fill_slopes()
+        if(sub2_array(sind)%ic_fill) call ic_fill()
+        if(sub2_array(sind)%ic_fix) then
+            allocate(rsl(1:3, kb0:kb1))
+            rsl = csl(1, 1:3, kb0:kb1)
+            call sub2_ic_match(sind, kb0, kb1, rsl)
+            deallocate(rsl)
+        end if
+        deallocate(csl, qcs)
+    end subroutine new_grid
+
+    !! sub2_ic_fill = 'recon': interior of a new grid from the RAMSES cells: the record c that
+    !! holds the cell centre (cell rule (xlo, xhi]); with slopes (lsl) the primitive state
+    !! q = qcs_c + sum_d csl_d,c (x_d - x_c,d)/L at the centre (fill_slopes), else the cell
+    !! value; sink frame; all conservative variables times the sub2_ic_type weight
+    !! (velocity and specific energy kept)
+    subroutine ic_fill()
+        integer :: kk, krr, kbb, nm, dd, ie
+        integer, dimension(1:3) :: mm
+        real(sub2_dp) :: wn, ms, hf, ek
+        real(sub2_dp), dimension(1:3) :: rr
+        real(sub2_dp), dimension(1:5) :: qq
+        real(sub2_dp), dimension(1:sub2_nhydro) :: hh
+        real(sub2_dp), external :: sub2_ic_weight, sub2_ic_wnorm
+        logical, external :: sub2_is_interior
+        ie = sub2_ndim + 2
+        wn = sub2_ic_wnorm()
+        nm = 0;  ms = 0.0D0
+        !$omp parallel do private(kk,krr,kbb,mm,hf,rr,hh,qq,dd,ek) reduction(+:nm,ms) schedule(static)
+        do kk=1, sub2_info%ntot
+            if(.not. sub2_is_interior(kk)) cycle
+            call ghost_r(kk, rr)
+            krr = 0
+            if(sub2_bc_mode == sub2_bc_live1) then
+                do kbb=kb0, kb1
+                    hf = 0.5D0*sub2_bc(sub2_bc_dx, kbb)
+                    if(all(rr >  sub2_bc(sub2_bc_x:sub2_bc_x+2, kbb) - hf .and. &
+                         & rr <= sub2_bc(sub2_bc_x:sub2_bc_x+2, kbb) + hf)) then
+                        krr = kbb
+                        exit
+                    end if
+                end do
+            else
+                mm = ceiling((rr - xref)/lf - 0.5D0)
+                if(all(mm >= mlo) .and. all(mm <= mhi)) krr = lat(mm(1), mm(2), mm(3))
+            end if
+            if(krr == 0) then
+                nm = nm + 1
+                cycle
+            end if
+            if(lsl) then
+                qq = qcs(:, krr)
+                do dd=1, sub2_ndim
+                    qq = qq + csl(:, dd, krr)*(rr(dd) - sub2_bc(sub2_bc_x+dd-1, krr))/lf
+                end do
+                hh(1) = qq(1);  ek = 0.0D0
+                do dd=1, sub2_ndim
+                    hh(1+dd) = qq(1)*qq(1+dd);  ek = ek + qq(1+dd)**2
+                end do
+                hh(ie) = qq(ie)/(sub2_ramparam%gamma - 1.0D0) + 0.5D0*qq(1)*ek
+            else
+                call sub2_ramses_to_hydro(sub2_bc(sub2_bc_u:sub2_bc_u+sub2_ncellvar-1, krr), vs, hh)
+            end if
+            hh = hh*sub2_ic_weight(kk)*wn
+            sub2_array(sind)%hydro(kk, 1:sub2_nhydro) = hh
+            ms = ms + hh(1)
+        end do
+        !$omp end parallel do
+        if(nm > 0) then
+            call sub2_log('grid cell outside the received RAMSES cells', 'sub2_set_ghost_live')
+            call sub2_cleanstop()
+        end if
+        sub2_array(sind)%mass_tot = ms*sub2_info%dx**sub2_ndim
+        sub2_array(sind)%ic_fill  = .false.
+    end subroutine ic_fill
+
+    !! 'recon' fill: linear reconstruction of the records overlapping the box in primitive
+    !! variables (sink frame), q(xi) = qcs + sum_d csl_d xi_d, xi = (x - x_c)/L, that keeps
+    !! the cell averages of mass, momentum and energy (cell c the box covers whole: the
+    !! grid copies its mass, momentum and energy):
+    !!   S_d   = limited slopes of (rho, v', P) from the two lattice neighbours (limiter of
+    !!           sub2_godunov), rho and P slopes scaled so that rho, P >= 0.1 of the cell
+    !!           value at the corners of (cell ^ box) (linear: then on the whole part)
+    !!   B_d = lam S_v,d, a_d = S_rho,d; over the cell <xi_d xi_e> = delta_de/12, so
+    !!     <rho v>   = rho_c v0 + dm,                 dm = sum_d a_d B_d/12 (= lam dm(1))
+    !!     <rho v^2>/2 = rho_c|v0|^2/2 + rho_c sum_d|B_d|^2/24 + v0.dm
+    !!   v0 = v_c - dm/rho_c keeps the momentum; P0 = P_c + dP with
+    !!     dP = (gamma-1) (|dm|^2/(2 rho_c) - rho_c sum_d |B_d|^2/24) = lam^2 dP(1)
+    !!   keeps the energy: the kinetic energy of the velocity slopes comes from the
+    !!   internal energy (a fill with the slopes alone would add it, and the first
+    !!   restriction would give it to RAMSES as heat). lam in [0, 1] is the largest with
+    !!   P >= 0.1 P_c at the corners (cold gas in fast rotation: smaller velocity slopes).
+    subroutine fill_slopes()
+        integer :: kk, dd, iv, km, kp, nv, ie, ic
+        integer, dimension(1:3) :: mm, mn
+        real(sub2_dp) :: hb, a, b, gm1, dmin, lam, dp1, pcm, rc, s2
+        real(sub2_dp), dimension(1:3) :: xk, lo, hi, xl, xh, dm
+        real(sub2_dp), dimension(1:sub2_nhydro) :: h0, hx
+        real(sub2_dp), dimension(1:5) :: q0, qm, qp
+        real(sub2_dp), dimension(1:5,1:3) :: sl
+        real(sub2_dp), parameter :: posfrac = 0.1D0     !! as reconstruct
+        nv = sub2_nhydro;  ie = sub2_ndim + 2;  gm1 = sub2_ramparam%gamma - 1.0D0
+        hb = 0.5D0*sub2_info%boxlen
+        do kk=kb0, kb1
+            xk = sub2_bc(sub2_bc_x:sub2_bc_x+2, kk)
+            lo = max(xk - 0.5D0*lf, -hb)
+            hi = min(xk + 0.5D0*lf, hb)
+            if(any(hi(1:sub2_ndim) <= lo(1:sub2_ndim))) cycle          !! not in the box
+            xl = (lo - xk)/lf
+            xh = (hi - xk)/lf
+            mm = nint((xk - xref)/lf)
+            call sub2_ramses_to_hydro(sub2_bc(sub2_bc_u:sub2_bc_u+sub2_ncellvar-1, kk), vs, h0)
+            call prim(h0, q0)
+            sl = 0.0D0
+            do dd=1, sub2_ndim
+                mn = mm;  mn(dd) = mm(dd) - 1
+                km = 0;  if(all(mn >= mlo) .and. all(mn <= mhi)) km = lat(mn(1),mn(2),mn(3))
+                mn = mm;  mn(dd) = mm(dd) + 1
+                kp = 0;  if(all(mn >= mlo) .and. all(mn <= mhi)) kp = lat(mn(1),mn(2),mn(3))
+                if(km == 0 .or. kp == 0) cycle
+                call sub2_ramses_to_hydro(sub2_bc(sub2_bc_u:sub2_bc_u+sub2_ncellvar-1, km), vs, hx)
+                call prim(hx, qm)
+                call sub2_ramses_to_hydro(sub2_bc(sub2_bc_u:sub2_bc_u+sub2_ncellvar-1, kp), vs, hx)
+                call prim(hx, qp)
+                do iv=1, nv
+                    a = q0(iv) - qm(iv);  b = qp(iv) - q0(iv)
+                    if(a*b <= 0.0D0) then
+                        sl(iv,dd) = 0.0D0
+                    else if(sub2_slope_type == 1) then
+                        sl(iv,dd) = sign(min(abs(a), abs(b)), a)
+                    else
+                        sl(iv,dd) = sign(min(2.0D0*abs(a), 2.0D0*abs(b), 0.5D0*abs(a + b)), a)
+                    end if
+                end do
+            end do
+            !! rho and P >= posfrac of the cell value at the corners (minimum of a linear function)
+            do iv=1, ie, ie - 1
+                dmin = 0.0D0
+                do dd=1, sub2_ndim
+                    dmin = dmin + min(sl(iv,dd)*xl(dd), sl(iv,dd)*xh(dd))
+                end do
+                if(q0(iv) + dmin < posfrac*q0(iv)) sl(iv,1:sub2_ndim) = sl(iv,1:sub2_ndim)*(1.0D0 - posfrac)*q0(iv)/(-dmin)
+            end do
+            !! momentum and energy of the cell average (lam = 1), then lam for P >= posfrac P_c
+            rc = q0(1)
+            dm = 0.0D0;  s2 = 0.0D0
+            do dd=1, sub2_ndim
+                dm(1:sub2_ndim) = dm(1:sub2_ndim) + sl(1,dd)*sl(2:1+sub2_ndim,dd)/12.0D0
+                s2 = s2 + sum(sl(2:1+sub2_ndim,dd)**2)
+            end do
+            dp1 = gm1*(0.5D0*sum(dm**2)/rc - rc*s2/24.0D0)
+            pcm = q0(ie)
+            do dd=1, sub2_ndim
+                pcm = pcm + min(sl(ie,dd)*xl(dd), sl(ie,dd)*xh(dd))
+            end do
+            lam = 1.0D0
+            if(dp1 < 0.0D0 .and. pcm + dp1 < posfrac*q0(ie)) &
+                & lam = sqrt(max(pcm - posfrac*q0(ie), 0.0D0)/(-dp1))
+            qcs(1, kk) = rc
+            do ic=1, sub2_ndim
+                qcs(1+ic, kk) = q0(1+ic) - lam*dm(ic)/rc
+            end do
+            qcs(ie, kk) = q0(ie) + lam*lam*dp1
+            csl(1, 1:sub2_ndim, kk) = sl(1, 1:sub2_ndim)
+            csl(2:1+sub2_ndim, 1:sub2_ndim, kk) = lam*sl(2:1+sub2_ndim, 1:sub2_ndim)
+            csl(ie, 1:sub2_ndim, kk) = sl(ie, 1:sub2_ndim)
+        end do
+    end subroutine fill_slopes
 
     !! sub2_bc_atm: hydrostatic atmosphere of the sink that RAMSES misses (its cloud is a
     !! uniform sphere of radius rcl = ir_cloud dx_min), dPhi = Phi_point - Phi_cloud at
