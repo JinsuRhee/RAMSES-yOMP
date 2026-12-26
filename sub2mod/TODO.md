@@ -32,6 +32,17 @@ references). Updated 2026-12-21.
 
 ## Coupling (active mode)
 
+- **Cells the box covers in part**
+  - Ghost values: the ghosts take the mean state of a RAMSES cell, which holds the
+    grid gas of its covered part too (infall piles mass there, a blow-out empties it).
+    The uncovered part alone, (U_b V - U_S,b)/((1 - f_b) V), would be closer to the gas
+    next to the box, but blows up as f_b -> 1 and goes negative where the grid holds
+    more than the cell average; needs a blend (e.g. towards the cell mean as f_b -> 1)
+    and a test with strong infall and a blow-out (B = 1.25 L, sink off the cell centre).
+  - Sources in a cell two grids share (merger, boxes within 2 L): the restriction scales
+    the mass weights down when they sum above 1, `sub2_src_apply` does not (each grid
+    takes phi_b of the source on its own rank). Needs the sum of the shares of all grids
+    of the cell (one more reduction, or the shares in `sub2_srcdu`).
 - **Accretion**
   - jsink of the SUB2 sinks (angular momentum of the accreted gas, `acc_jg`): (1) a new
     grid starts from the mean of one RAMSES cell, so it has no rotation below the cell
@@ -205,8 +216,6 @@ references). Updated 2026-12-21.
     that a box covers in part f_d gives (1 - f_d) of a transfer at its own state and f_d
     as the SUB2 transfer (a sliver of a sink just off the cell centre switched the whole
     transfer before and pushed the covered cell along the offset, B = L, 2026-12-24).
-  - accretion and feedback bins (`sub2_keybin`) still use the cell centre: a cell across
-    a RAMSES face gives its accreted mass and feedback to one cell (dx-scale offset).
   - `test/test9_ramses/patch/amr_step.f90` is a copy of `amr/amr_step.f90` with test hooks;
     every SUB2 hook change must be made in both (it kept `nlevelmax` until 2026-12-23).
 - The ghosts are extrapolated in time, not interpolated. A change of the finest level

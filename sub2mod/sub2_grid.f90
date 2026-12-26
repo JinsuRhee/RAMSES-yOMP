@@ -811,16 +811,12 @@ subroutine sub2_set_ghost_live(sind)
     !! active mode, new grid: its mass to that of the covered RAMSES cells
     if(sub2_array(sind)%ic_fix) call sub2_ic_match(sind, kb0, kb1)
 
-    !! cooling: metallicity of the grid, mass-weighted over the RAMSES cells overlapping the box
+    !! cooling: metallicity of the grid, averaged over the RAMSES cells overlapping the box
+    !! with the mass of grid gas each holds: the covered volume times the cell density, or
+    !! with sub2_restrict_wt = 'mass' the grid mass M_S,b of the cell from the last sync
+    !! (cells matched by their absolute lattice index; volume if none matches)
     if(sub2_ramparam%cooling) then
-        t = 0.0D0;  ph = 0.0D0
-        do kb=kb0, kb1
-            if(any(abs(sub2_bc(sub2_bc_x:sub2_bc_x+sub2_ndim-1, kb)) >= &
-                & 0.5D0*(sub2_info%boxlen + sub2_bc(sub2_bc_dx, kb)))) cycle
-            t  = t + sub2_bc(sub2_bc_u, kb)*sub2_bc(sub2_bc_dx, kb)**sub2_ndim
-            ph = ph + sub2_bc(sub2_bc_z, kb)*sub2_bc(sub2_bc_u, kb)*sub2_bc(sub2_bc_dx, kb)**sub2_ndim
-        end do
-        if(t > 0.0D0) sub2_array(sind)%cool_z = ph/t
+        call cool_metal()
     end if
 
     if(sub2_bc_mode == sub2_bc_live1) then
@@ -1237,6 +1233,59 @@ contains
         !! a donor without mass gives nothing (s = 0 from the start)
         end associate
     end subroutine deplete_setup
+
+    !! Metallicity of the grid (cool_z): mean of the RAMSES cells overlapping the box,
+    !! weighted by the grid gas in each, as the restriction weights the covered part
+    !! ('volume': covered volume times the cell density; 'mass': M_S,b of the last
+    !! sync, by the absolute lattice index of the cell; volume if no cell matches)
+    subroutine cool_metal()
+        integer :: kk, ks, dd, bb
+        integer, dimension(1:3) :: ra
+        real(sub2_dp) :: hb, dxr, fr, ov, tv, pv, tm, pm, lc
+        real(sub2_dp), dimension(1:3) :: xr, xsk
+        hb = 0.5D0*sub2_info%boxlen
+        lc = sub2_info%lcell
+        xsk = sub2_sinkarray(sub2_array(sind)%sink_ind)%sink_pos
+        ks = 0
+        if(trim(sub2_restrict_wt) == 'mass' .and. sub2_active .and. sub2_restrict .and. &
+            & allocated(sub2_synst)) then
+            do kk=1, sub2_synn
+                if(sub2_synhas(kk) .and. sub2_synid(kk) == sub2_array(sind)%sink_id) then
+                    ks = kk
+                    exit
+                end if
+            end do
+        end if
+        tv = 0.0D0;  pv = 0.0D0;  tm = 0.0D0;  pm = 0.0D0
+        do kk=kb0, kb1
+            dxr = sub2_bc(sub2_bc_dx, kk)
+            xr  = 0.0D0
+            xr(1:sub2_ndim) = sub2_bc(sub2_bc_x:sub2_bc_x+sub2_ndim-1, kk)
+            fr = 1.0D0
+            do dd=1, sub2_ndim
+                ov = min(xr(dd) + 0.5D0*dxr, hb) - max(xr(dd) - 0.5D0*dxr, -hb)
+                fr = fr*max(ov, 0.0D0)/dxr
+            end do
+            if(fr <= 0.0D0) cycle
+            tv = tv + fr*sub2_bc(sub2_bc_u, kk)*dxr**sub2_ndim
+            pv = pv + sub2_bc(sub2_bc_z, kk)*fr*sub2_bc(sub2_bc_u, kk)*dxr**sub2_ndim
+            if(ks == 0 .or. abs(dxr - lc) > 1.0D-6*lc) cycle
+            !! absolute lattice index of the cell (x is relative to the sink, unwrapped)
+            ra = floor((xsk + xr)/lc)
+            do bb=1, sub2_nbin
+                if(all(sub2_syno(:,ks) + (/sub2_binr(bb,1), sub2_binr(bb,2), sub2_binr(bb,3)/) == ra)) then
+                    tm = tm + sub2_synst(1,bb,ks)
+                    pm = pm + sub2_bc(sub2_bc_z, kk)*sub2_synst(1,bb,ks)
+                    exit
+                end if
+            end do
+        end do
+        if(tm > 0.0D0) then
+            sub2_array(sind)%cool_z = pm/tm
+        else if(tv > 0.0D0) then
+            sub2_array(sind)%cool_z = pv/tv
+        end if
+    end subroutine cool_metal
 
     !! Ghost cell centre relative to the sink (0 in inactive dimensions)
     subroutine ghost_r(kk, rr)
