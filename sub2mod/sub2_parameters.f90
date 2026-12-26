@@ -312,6 +312,17 @@ module sub2_parameters
     !! feedback); the change is not conservative and is summed in sub2_rsdu.
     !! Used only with sub2_active.
     logical ::sub2_restrict = .true.
+    !! Weight of the covered part of a cell in the restriction:
+    !!   'mass'  : phi_b = min(M_S,b, M_b)/M_b, the mass of the grid gas in the cell; the
+    !!             covered part gets the momentum and energy of the grid gas, the rest of the
+    !!             cell keeps its own specific values (default)
+    !!   'volume': f_b, the covered volume fraction (the cell is taken as uniform); the
+    !!             covered part gets f_b M_b times the specific values of the grid gas,
+    !!             which differs from the grid totals when f_b M_b /= M_S,b (cells the box
+    !!             covers in part: infall piles mass in the covered part, a blow-out empties
+    !!             it; test9: energy 0.86 and 1.17 times the grid, median per step)
+    !! Equal for cells covered whole.
+    character(len=8) ::sub2_restrict_wt = 'mass'
 
     !! AGN feedback of the host sink inside the grid (sub2_feedback, every sub-step after
     !! the accretion; on when RAMSES sink_AGN = .true. and sub2_accretion /= 'none').
@@ -477,7 +488,7 @@ module sub2_parameters
         & sub2_riemann, sub2_slope_type, &
         & sub2_courant_factor, sub2_log_fine, sub2_foutput, sub2_nsub_max, sub2_nsub_cap, sub2_box_factor, sub2_box_remap_tol, sub2_pfix_eta, sub2_sink_soft, sub2_grav_econs, &
         & sub2_gravity, sub2_accretion, sub2_acc_radius, sub2_acc_sample, sub2_acc_rate, sub2_acc_removal, &
-        & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_fb_rcells, sub2_jet_rcells, &
+        & sub2_acc_lambda, sub2_acc_mgas, sub2_acc_rcells, sub2_acc_alpha, sub2_acc_rhoinf, sub2_active, sub2_restrict, sub2_restrict_wt, sub2_fb_rcells, sub2_jet_rcells, &
         & sub2_agn_xfloor, sub2_agn_eff_t, sub2_agn_eff_k, sub2_agn_tagn, sub2_agn_t2max, sub2_agn_fek, &
         & sub2_agn_mload, sub2_agn_jetfrac, sub2_agn_eps, sub2_agn_mad, sub2_agn_jaxis, sub2_agn_jvec, sub2_agn_msrc, &
         & sub2_visc, sub2_visc_alpha, sub2_visc_nu, sub2_visc_vsup, sub2_visc_nmax, sub2_merge, &

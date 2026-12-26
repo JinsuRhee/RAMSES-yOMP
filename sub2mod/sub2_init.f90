@@ -721,6 +721,16 @@ subroutine sub2_init_readparam()
             & 'not for science runs'
 #endif
     end if
+    !! weight of the covered part in the restriction
+    select case(trim(adjustl(sub2_restrict_wt)))
+    case('volume', 'mass')
+        sub2_restrict_wt = trim(adjustl(sub2_restrict_wt))
+    case default
+        if(sub2_ramparam%myid .eq. 1) call sub2_log('sub2_restrict_wt must be volume or mass', 'sub2_init_readparam')
+        call sub2_cleanstop()
+    end select
+    if(sub2_active .and. sub2_restrict .and. sub2_ramparam%myid .eq. 1) &
+        & write(*,'(2A)') ' SUB2: restriction weight ', trim(sub2_restrict_wt)
 
     select case(trim(adjustl(sub2_accretion)))
     case('none')

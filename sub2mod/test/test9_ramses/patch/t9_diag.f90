@@ -43,6 +43,10 @@ subroutine t9_diag(ilevel)
   real(dp), dimension(1:3,1:sub2_nbin) :: pts
   real(dp), dimension(1:sub2_nbin) :: fb, mb
   real(dp) :: mrf, msf, mrp, msp, dv3, dmis
+  real(dp) :: mrb, wv, wm, es, evol, emas, devol, demas, psa, dpvol, dpmas
+  real(dp), dimension(1:3) :: psb
+  real(dp), dimension(1:5,1:sub2_nbin) :: sb
+  integer :: ilw
   integer :: nfull, ilb
   integer :: ib
   logical, save :: ex2 = .false.
@@ -243,20 +247,39 @@ subroutine t9_diag(ilevel)
         do k=1, sub2_synn
            if(sub2_synhas(k) .and. sub2_synid(k) == sub2_array(ig)%sink_id) exit
         end do
+        sb = 0.0d0
         if(k <= sub2_synn .and. sub2_restrict) then
            fb = sub2_synst(6,:,k)
            mb = sub2_synst(1,:,k)
+           sb = sub2_synst(1:5,:,k)
         end if
         if(all(fb <= 0.0d0)) cycle                             !! before the first sync
         vol = sub2_info%lcell**3                               !! RAMSES cell of the SUB2 level
         mcov = 0.0d0
         mrf = 0.0d0; msf = 0.0d0; mrp = 0.0d0; msp = 0.0d0; nfull = 0; dmis = 0.0d0
+        es = 0.0d0; evol = 0.0d0; emas = 0.0d0; devol = 0.0d0; demas = 0.0d0
+        psa = 0.0d0; dpvol = 0.0d0; dpmas = 0.0d0
         do ib=1, sub2_nbin
            if(fb(ib) <= 0.0d0) cycle
            xp(1,1:3) = pts(1:3,ib)
            call get_cell_index(ci, cl, xp, nlevelmax, 1)
            mcov = mcov + fb(ib)*uold(ci(1),1)*vol
            dmis = dmis + abs(fb(ib)*uold(ci(1),1)*vol - mb(ib))
+           !! what the restriction puts in the covered part, per weight, against the grid
+           if(sb(1,ib) > 0.0d0) then
+              mrb = uold(ci(1),1)*vol
+              wv = fb(ib)*mrb                                  !! 'volume': f_b M_b
+              wm = min(sb(1,ib), mrb)                          !! 'mass'  : min(M_S, M_b)
+              es = es + sb(5,ib)
+              evol = evol + wv*sb(5,ib)/sb(1,ib)
+              emas = emas + wm*sb(5,ib)/sb(1,ib)
+              devol = devol + abs((wv/sb(1,ib) - 1.0d0)*sb(5,ib))
+              demas = demas + abs((wm/sb(1,ib) - 1.0d0)*sb(5,ib))
+              psb = sb(2:4,ib)
+              psa = psa + sqrt(sum(psb**2))
+              dpvol = dpvol + abs(wv/sb(1,ib) - 1.0d0)*sqrt(sum(psb**2))
+              dpmas = dpmas + abs(wm/sb(1,ib) - 1.0d0)*sqrt(sum(psb**2))
+           end if
            if(fb(ib) >= 1.0d0 - 1.0d-9) then
               nfull = nfull + 1
               mrf = mrf + uold(ci(1),1)*vol
@@ -273,6 +296,12 @@ subroutine t9_diag(ilevel)
         open(newunit=ilb, file='t9_bins.txt', status='unknown', position='append', action='write')
         write(ilb,'(es22.14,i6,i4,5es24.16)') t - dtnew(ilevel), sub2_array(ig)%sink_id, nfull, mrf, msf, mrp, msp, dmis
         close(ilb)
+        !! restriction weight: t id  sum E_S  sum w E_S/M_S ('volume', 'mass')
+        !!   sum |w/M_S - 1| E_S ('volume', 'mass')  sum |P_S|  sum |w/M_S - 1| |P_S| ('volume', 'mass')
+        open(newunit=ilw, file='t9_rwt.txt', status='unknown', position='append', action='write')
+        write(ilw,'(es22.14,i6,9es24.16)') t - dtnew(ilevel), sub2_array(ig)%sink_id, es, evol, emas, &
+             & devol, demas, psa, dpvol, dpmas
+        close(ilw)
      end do
      close(ilun)
   end if

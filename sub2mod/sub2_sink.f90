@@ -1072,26 +1072,34 @@ subroutine sub2_restrict
   use hydro_commons, only: uold
   use sub2_commons, only: sub2_on, sub2_active, sub2_restrict_on=>sub2_restrict, sub2_syno, &
        & sub2_synst, sub2_rsdu, sub2_synn, sub2_synid, sub2_synhas, sub2_info, sub2_ramparam, &
-       & sub2_lev, sub2_nbin, sub2_binr
+       & sub2_lev, sub2_nbin, sub2_binr, sub2_restrict_wt
   implicit none
   !------------------------------------------------------------------------
   ! SUB2, active mode: restriction (amr_step, nlevelmax, after the second
   ! gravity half kick, so that RAMSES and the grids are at the same time). The covered
-  ! part f_b of every RAMSES cell b takes the mean velocity and specific total energy
+  ! part omega_b of every RAMSES cell b takes the mean velocity and specific total energy
   ! of the grid gas in it (sub2_synst, lab frame), its mass is kept:
-  !   (rho v)_b <- (1 - f_b) (rho v)_b + f_b rho_b  P_S/M_S
-  !   E_b       <- (1 - f_b) E_b       + f_b rho_b  E_S/M_S
-  ! (a centred grid, f = 1: the cell is the grid mean, as upload_fine does for a
+  !   (rho v)_b <- (1 - omega_b) (rho v)_b + omega_b rho_b  P_S/M_S
+  !   E_b       <- (1 - omega_b) E_b       + omega_b rho_b  E_S/M_S
+  ! The weight (sub2_restrict_wt):
+  !   'volume': omega_b = f_b, the covered volume fraction (the cell taken as uniform)
+  !   'mass'  : omega_b = phi_b = min(M_S,b, M_b)/M_b, the share of the cell mass that is
+  !             grid gas; the covered part then holds exactly P_S and E_S of the grid,
+  !             the rest of the cell keeps its own specific values
+  ! (a centred grid, f = 1: both give the grid mean, as upload_fine does for a
   ! refined cell). The change replaces what RAMSES computes there with its own gravity
   ! (no deep sink potential) by SUB2; summed in sub2_rsdu. The owners apply it; the
   ! virtual cells are updated later in amr_step.
   ! A cell that two grids cover in parts (boxes of two sinks within 2 L, sub2_merge)
-  ! takes the changes of both from the same state: (1 - f1 - f2) u + f1 g1 + f2 g2
-  ! (all changes are computed first, then added).
+  ! takes the changes of both from the same state: (1 - om1 - om2) u + om1 g1 + om2 g2
+  ! (all changes are computed first, then added). With 'mass' the weights of a shared
+  ! cell are scaled down when they sum above 1 (the volumes never do).
   !------------------------------------------------------------------------
-  integer::n,k,b,d,c
+  integer::n,k,b,d,c,j,b2,nl
   integer,dimension(:,:),allocatable::cia
   real(dp),dimension(:,:,:),allocatable::dua
+  real(dp),dimension(:,:),allocatable::wb,wsum
+  logical::wmass,near
   integer,dimension(1:nvector)::ci,cl
   real(dp),dimension(1:nvector,1:3)::xpos
   real(dp)::dxm,vol,f,dens,ekin,eint,emin
@@ -1101,9 +1109,14 @@ subroutine sub2_restrict
   if(n==0)return
   dxm=sub2_info%lcell                     ! RAMSES cell at the SUB2 level (sub2_lev)
   vol=dxm**ndim
+  wmass=(trim(sub2_restrict_wt)=='mass')
   allocate(cia(1:sub2_nbin,1:n),dua(1:ndim+1,1:sub2_nbin,1:n))
   cia=0
   dua=0d0
+  if(wmass)then
+     allocate(wb(1:sub2_nbin,1:n))
+     wb=0d0
+  end if
   ! 1. changes, from the state before the restriction
   do k=1,n
      if(.not.sub2_synhas(k))cycle
@@ -1118,10 +1131,47 @@ subroutine sub2_restrict
         if(cpu_map(ci(1))/=myid .or. cl(1)/=sub2_lev)cycle
         cia(b,k)=ci(1)
         dens=uold(ci(1),1)
+        if(wmass)then
+           f=min(sub2_synst(1,b,k),dens*vol)/(dens*vol)
+           wb(b,k)=f
+        end if
         dua(1:ndim,b,k)=f*(dens*sub2_synst(2:ndim+1,b,k)/sub2_synst(1,b,k)-uold(ci(1),2:ndim+1))
         dua(ndim+1,b,k)=f*(dens*sub2_synst(5,b,k)/sub2_synst(1,b,k)-uold(ci(1),ndim+2))
      end do
   end do
+  ! 1b. 'mass': a cell shared by grids whose weights sum above 1. Two boxes share a
+  ! cell only if their corners are within 2 lattice cells in every dimension (periodic).
+  if(wmass .and. n>1)then
+     allocate(wsum(1:sub2_nbin,1:n))
+     wsum=wb
+     nl=nint(boxlen/dxm)
+     do k=1,n-1
+        if(.not.any(cia(:,k)>0))cycle
+        do j=k+1,n
+           if(.not.any(cia(:,j)>0))cycle
+           near=.true.
+           do d=1,ndim
+              c=modulo(sub2_syno(d,k)-sub2_syno(d,j)+nl/2,nl)-nl/2
+              if(abs(c)>2)near=.false.
+           end do
+           if(.not.near)cycle
+           do b=1,sub2_nbin
+              if(cia(b,k)==0)cycle
+              do b2=1,sub2_nbin
+                 if(cia(b2,j)/=cia(b,k))cycle
+                 wsum(b,k)=wsum(b,k)+wb(b2,j)
+                 wsum(b2,j)=wsum(b2,j)+wb(b,k)
+              end do
+           end do
+        end do
+     end do
+     do k=1,n
+        do b=1,sub2_nbin
+           if(cia(b,k)>0 .and. wsum(b,k)>1d0)dua(:,b,k)=dua(:,b,k)/wsum(b,k)
+        end do
+     end do
+     deallocate(wsum)
+  end if
   ! 2. add them
   do k=1,n
      do b=1,sub2_nbin
@@ -1149,6 +1199,7 @@ subroutine sub2_restrict
      end do
   end do
   deallocate(cia,dua)
+  if(wmass)deallocate(wb)
 end subroutine sub2_restrict
 !################################################################
 !################################################################
