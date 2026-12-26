@@ -325,7 +325,7 @@ subroutine sub2_init
         allocate(sub2_syna(1:sub2_npair, 1:sub2_ramparam%nsinkmax))
         allocate(sub2_synst(1:6, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
         sub2_synst = 0.0D0
-        allocate(sub2_srcmk(1:5, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax), sub2_srcdu(1:5, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
+        allocate(sub2_srcmk(1:5, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax), sub2_srcdu(1:6, 1:sub2_nbin, 1:sub2_ramparam%nsinkmax))
         sub2_srcmk = 0.0D0
         sub2_srcdu = 0.0D0
     end if

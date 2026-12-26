@@ -1229,7 +1229,8 @@ subroutine sub2_src(imark)
   !   imark = 3 : the same from unew (after set_unew: what godunov_fine starts from;
   !               stellar_winds_fine adds to unew, a change of uold is lost there),
   !               then sub2_srcdu summed over the ranks (before sub2_fine, which gives
-  !               it to the grids: sub2_src_apply)
+  !               it to the grids: sub2_src_apply), with the cell mass after the
+  !               changes in sub2_srcdu(6,:,:) (the mass share of sub2_src_apply)
   ! A cell not at sub2_lev is skipped. Hydro variables 1..ndim+2 only.
   !------------------------------------------------------------------------
   integer::k,b,d,n
@@ -1270,19 +1271,21 @@ subroutine sub2_src(imark)
            u(1:5)=uold(ci(1),1:5)
         end if
         if(sub2_srcon .and. sub2_srcmk(1,b,k)>0d0) &
-             & sub2_srcdu(:,b,k)=sub2_srcdu(:,b,k)+(u(1:5)-sub2_srcmk(:,b,k))*vol
+             & sub2_srcdu(1:5,b,k)=sub2_srcdu(1:5,b,k)+(u(1:5)-sub2_srcmk(:,b,k))*vol
+        if(imark==3)sub2_srcdu(6,b,k)=u(1)*vol
         sub2_srcmk(:,b,k)=u(1:5)
      end do
   end do
   sub2_srcon=imark==1 .or. imark==2
 #ifndef WITHOUTMPI
   if(imark==2 .or. imark==3)then
-     allocate(buf(1:5,1:sub2_nbin,1:n))
      if(imark==2)then
+        allocate(buf(1:5,1:sub2_nbin,1:n))
         call MPI_ALLREDUCE(sub2_srcmk(:,:,1:n),buf,5*sub2_nbin*n,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
         sub2_srcmk(:,:,1:n)=buf
      else
-        call MPI_ALLREDUCE(sub2_srcdu(:,:,1:n),buf,5*sub2_nbin*n,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
+        allocate(buf(1:6,1:sub2_nbin,1:n))
+        call MPI_ALLREDUCE(sub2_srcdu(:,:,1:n),buf,6*sub2_nbin*n,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,info)
         sub2_srcdu(:,:,1:n)=buf
      end if
      deallocate(buf)

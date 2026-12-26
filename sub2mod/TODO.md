@@ -32,10 +32,6 @@ references). Updated 2026-12-21.
 
 ## Coupling (active mode)
 
-- **Restriction weight** (`sub2_restrict_wt`, default `mass` since 2026-12-26): `sub2_src_apply`
-  still gives the grid the volume share f_b of the source of another module. For the same
-  reason as the restriction it should give the mass share phi_b = M_S,b/M_b (needs M_b
-  with `sub2_srcdu`); then s = 1 + Delta M_b/M_b. Test with T9_SRCTEST on a box over 8 cells.
 - **Accretion**
   - jsink of the SUB2 sinks (angular momentum of the accreted gas, `acc_jg`): (1) a new
     grid starts from the mean of one RAMSES cell, so it has no rotation below the cell

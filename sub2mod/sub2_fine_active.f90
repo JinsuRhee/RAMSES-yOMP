@@ -544,10 +544,15 @@ end subroutine sub2_sync_collect
 !! Sources of RAMSES in the covered cells (sub2_active, sub2_restrict; sub2_fine_update,
 !! after the frame update): RAMSES cell b of the grid of entry k (sub2_synid) got
 !! sub2_srcdu(:,b,k) from other modules since the last restriction (other sinks,
-!! stars, winds; sub2_sink.f90 sub2_src). The grid gas in b takes the covered part
-!! f_b of it (the cell holds it uniformly), in the frame of the grid:
-!!   dM = f_b dM_lab,  dP = f_b (dP_lab - dM_lab v_f),
-!!   dE = f_b (dE_lab - dP_lab.v_f + dM_lab v_f^2/2)
+!! stars, winds; sub2_sink.f90 sub2_src). The grid gas in b takes the share w of it
+!! that the restriction gives the covered part (sub2_restrict_wt), in the frame of the grid:
+!!   dM = w dM_lab,  dP = w (dP_lab - dM_lab v_f),
+!!   dE = w (dE_lab - dP_lab.v_f + dM_lab v_f^2/2)
+!!   'mass'  : w = phi_b = min(M_S,b, M_b0)/M_b0, M_b0 = M_b - dM_lab the cell mass
+!!             before the sources (sub2_srcdu(6) - sub2_srcdu(1)); the grid keeps its
+!!             share of the cell mass, and the next restriction, which gives the rest
+!!             of the cell 1 - phi_b, counts the source once
+!!   'volume': w = f_b (the cell holds it uniformly)
 !! The mass with the specific values of the grid gas in b (every cell of b scaled by
 !! s = 1 + dM/M_b; s >= 1/2, message otherwise, the source scaled down), the rest of
 !! the momentum dP - (s-1) P_b as one velocity change of b, the rest of the energy
@@ -565,7 +570,8 @@ subroutine sub2_src_apply(i)
     real(sub2_dp), dimension(1:sub2_nn,1:3) :: lw0
     integer, dimension(1:8) :: bw
     real(sub2_dp), dimension(1:8) :: ww
-    real(sub2_dp) :: hl, lc, dx, vol, f, rho, ek, gam, smallp, se, qe
+    real(sub2_dp) :: hl, lc, dx, vol, f, rho, ek, gam, smallp, se, qe, mb0
+    logical :: wmass
     real(sub2_dp), dimension(1:3) :: vf, pe
     real(sub2_dp), dimension(1:5) :: du
     real(sub2_dp), dimension(1:5,1:nb) :: gb, tb
@@ -577,7 +583,8 @@ subroutine sub2_src_apply(i)
         if(sub2_synhas(k) .and. sub2_synid(k) == g%sink_id) exit
     end do
     if(k > sub2_synn) return
-    if(all(sub2_srcdu(:,:,k) == 0.0D0)) return
+    if(all(sub2_srcdu(1:5,:,k) == 0.0D0)) return
+    wmass = (trim(sub2_restrict_wt) == 'mass')
 
     hl  = 0.5D0*sub2_info%boxlen
     lc  = sub2_info%lcell
@@ -611,8 +618,12 @@ subroutine sub2_src_apply(i)
     dv = 0.0D0
     do b=1, nb
         f  = sub2_synst(6,b,k)
-        du = sub2_srcdu(:,b,k)
+        du = sub2_srcdu(1:5,b,k)
         if(f <= 0.0D0 .or. gb(1,b) <= 0.0D0 .or. all(du == 0.0D0)) cycle
+        if(wmass) then
+            mb0 = sub2_srcdu(6,b,k) - du(1)
+            if(mb0 > 0.0D0) f = min(gb(1,b), mb0)/mb0
+        end if
         tb(1,b)   = f*du(1)
         tb(2:4,b) = f*(du(2:4) - du(1)*vf)
         tb(5,b)   = f*(du(5) - sum(du(2:4)*vf) + 0.5D0*du(1)*sum(vf**2))

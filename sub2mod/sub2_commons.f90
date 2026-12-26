@@ -594,12 +594,15 @@ module sub2_commons
     !!   Sources of RAMSES in the covered cells (sub2_restrict on): what RAMSES adds to
     !!   covered cell b outside the coupling (other sinks, stars, winds, ...) between the
     !!   restriction and the next sub2_fine, measured around the gravity kicks (sub2_sink.f90
-    !!   sub2_src); the grid takes f_b of it at the start of the next fine step
-    !!   (sub2_src_apply), lab frame, entries as sub2_synst:
+    !!   sub2_src); the grid takes its share of it at the start of the next fine step
+    !!   (sub2_src_apply; the weight of the restriction, sub2_restrict_wt), lab frame,
+    !!   entries as sub2_synst:
     !!   sub2_srcmk(1:5,b,i) : cell state (per volume) at the last mark, on its owner
     !!   sub2_srcon          : the marks are set
     !!   sub2_srcdu(1:5,b,i) : sum of the changes (mass units), the same on every rank
     !!                         after the last sub2_src before sub2_fine; zeroed there
+    !!   sub2_srcdu(6,b,i)   : mass of the cell after the changes (the last sub2_src,
+    !!                         from its owner), for the mass share
     !!   sub2_srcsum(1:5)    : what the grids of this rank took since the start (diagnostic)
     real(sub2_dp), dimension(:,:,:), allocatable :: sub2_srcmk, sub2_srcdu
     logical :: sub2_srcon = .false.
