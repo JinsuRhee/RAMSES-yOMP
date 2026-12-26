@@ -32,6 +32,18 @@ references). Updated 2026-12-21.
 
 ## Coupling (active mode)
 
+- **Grid initialisation** (`sub2_set_ic`, `sub2_ic_match`)
+  - A new grid takes the velocity and the specific energy of the host cell everywhere;
+    `sub2_ic_match` then scales the mass per RAMSES cell but keeps them. Where the box
+    overlaps other cells (B > L, sink off the cell centre), their covered parts get the
+    host velocity and temperature at the first restriction (weight omega_b), a jump
+    where neighbouring cells differ (disc edge, shock). Fill per RAMSES cell of the box
+    lattice instead (v and e of each overlapped cell, or a slope-limited interpolation
+    as for the ghosts), with the bins of the mass matching. Related: jsink under
+    Accretion (a new grid has no rotation below the cell size).
+  - s_b is kept in [1/2, 2]: a cell less than half or more than twice as dense as the
+    host is not matched fully and the rest of its difference stays constant (logged by
+    `sub2_ic_match`); the per-cell fill above would start close to s_b = 1.
 - **Cells the box covers in part**
   - Ghost values: the ghosts take the mean state of a RAMSES cell, which holds the
     grid gas of its covered part too (infall piles mass there, a blow-out empties it).
