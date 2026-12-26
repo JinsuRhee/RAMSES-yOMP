@@ -321,7 +321,9 @@ module sub2_parameters
     !!             which differs from the grid totals when f_b M_b /= M_S,b (cells the box
     !!             covers in part: infall piles mass in the covered part, a blow-out empties
     !!             it; test9: energy 0.86 and 1.17 times the grid, median per step)
-    !! Equal for cells covered whole.
+    !! Equal for cells covered whole. The same weight sets the share of other-module
+    !! sources the grid takes (sub2_src_apply) and the metallicity of the grid (cool_z);
+    !! the donor state of the exchange (sub2_sync_cells) always uses f_b.
     character(len=8) ::sub2_restrict_wt = 'mass'
 
     !! AGN feedback of the host sink inside the grid (sub2_feedback, every sub-step after

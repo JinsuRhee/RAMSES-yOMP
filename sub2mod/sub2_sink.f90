@@ -382,8 +382,7 @@ subroutine sub2_sync_cells
   use sub2_commons, only: sub2_on, sub2_active, sub2_synfs, sub2_syna, sub2_syno, sub2_npair, &
        & sub2_synn, sub2_synid, sub2_synhas, sub2_info, sub2_ramparam, &
        & sub2_nrslot, sub2_rcell, sub2_rflux, sub2_npend, sub2_pendi, sub2_pendu, &
-       & sub2_restrict_on=>sub2_restrict, sub2_synst, sub2_lev, sub2_nbin, sub2_binr, &
-       & sub2_restrict_wt
+       & sub2_restrict_on=>sub2_restrict, sub2_synst, sub2_lev, sub2_nbin, sub2_binr
   implicit none
   !------------------------------------------------------------------------
   ! SUB2, active mode: transport exchange (amr_step, nlevelmax, after
@@ -576,10 +575,13 @@ subroutine sub2_sync_cells
         if(own .and. ((side==0 .and. tu(1,q)>0d0) .or. (side==1 .and. tu(1,q)<0d0)))then
            dci(q)=ic
            if(sub2_restrict_on .and. uold(ic,1)>0d0)then
-              ! part of the donor that is not grid gas (1 - w_d, the weight of the
-              ! restriction): a sliver (a box just across a face) must not switch the
-              ! whole transfer to the SUB2 state
-              rem=1d0-min(covfrac(r3,uold(ic,1)*vol),1d0)
+              ! part of the donor no grid covers (1 - f_d): a sliver f_d (a box just
+              ! across a face) must not switch the whole transfer to the SUB2 state.
+              ! Covered volume whatever sub2_restrict_wt: the mass share M_S,d/m_d would
+              ! take the cell mass before the exchange, so a cell the box covers whole
+              ! would not get w_d = 1 in a fast flow (blow-out test: restriction energy
+              ! +56%, no gain in the infall and jet tests)
+              rem=1d0-min(covfrac(r3),1d0)
               if(rem>0d0)then
                  spc(0,q)=rem
                  spc(1:nvar,q)=uold(ic,1:nvar)/uold(ic,1)
@@ -677,16 +679,12 @@ subroutine sub2_sync_cells
        & '   cells',nfl,'   energy created',ecre
 
 contains
-  !! part of the cell of lattice r (absolute) that is grid gas, summed over the grids,
-  !! with the weight of the restriction (sub2_restrict_wt): 'mass' sum_k M_S,b / md
-  !! (md: mass of the cell), 'volume' sum_k f_b (the covered volume)
-  real(dp) function covfrac(r,md)
+  !! covered part of the cell of lattice r (absolute), summed over the grids
+  !! (sub2_synst(6,b,k) of the RAMSES cells b of the grids)
+  real(dp) function covfrac(r)
     integer,dimension(1:3),intent(in)::r
-    real(dp),intent(in)::md
     integer::kk,bb,dd
     integer,dimension(1:3)::rb
-    logical::wm
-    wm=(trim(sub2_restrict_wt)=='mass')
     covfrac=0d0
     do kk=1,nsyn
        if(.not.sub2_synhas(kk))cycle
@@ -695,13 +693,7 @@ contains
           do dd=1,3
              rb(dd)=modulo(sub2_syno(dd,kk)+sub2_binr(bb,dd),nlat)
           end do
-          if(all(rb==r))then
-             if(wm)then
-                covfrac=covfrac+sub2_synst(1,bb,kk)/md
-             else
-                covfrac=covfrac+sub2_synst(6,bb,kk)
-             end if
-          end if
+          if(all(rb==r))covfrac=covfrac+sub2_synst(6,bb,kk)
        end do
     end do
   end function covfrac
