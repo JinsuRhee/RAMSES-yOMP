@@ -428,6 +428,9 @@ end subroutine sub2_merge_check
 !!     phi: the host grid potential (gas, other mass, boundary, external field) with the
 !!     host point (sub2_rinv) and the satellite Plummer point removed; centred
 !!     differences at the cell centres, trilinear interpolation. One MPI_ALLREDUCE.
+!!     The other satellites of the host are in phi (inside the box as Plummer points,
+!!     sub2_poisson; outside through the boundary and the particle density), so their
+!!     pull is not added again.
 !!   Outside:
 !!     a = f_R(x) + g_ext(x) - a_RAMSES(host on sat) - G m_host d/(d^2 + eps^2)^(3/2)
 !!     f_R: the RAMSES acceleration field at the satellite without the external analytic
@@ -435,6 +438,8 @@ end subroutine sub2_merge_check
 !!     sub2_get_fsat, collective); g_ext: the external analytic part at x;
 !!     a_RAMSES: the softened host force in it (sub2_pm_mutual). The rest of f_R is the
 !!     force of everything else (gas, stars, dark matter, external field).
+!!     The other satellites of the host: their softened RAMSES force in f_R is replaced
+!!     by the Plummer point force, as for the host.
 !!   d = x_sat - x_host (nearest image), eps = sub2_nbody_eps SUB2 cells.
 !!   The host keeps the RAMSES orbit (its reaction to the unsoftened force, of order q,
 !!   is not added). sub2_satin: inside the host box at the new position.
@@ -498,9 +503,10 @@ subroutine sub2_nbody_step()
 
     !!----- Accelerations (every rank, the same numbers), all at the positions of the
     !!   start of the step. Satellites of the same host attract each other with the
-    !!   softened point force; outside the box their softened RAMSES (PM) force, in fsat,
-    !!   is replaced by it (sub2_pm_mutual), inside it is not in the grid potential
-    !!   (sub2_poisson keeps the satellites out of phi)
+    !!   softened point force. Inside the box it is already in the grid potential
+    !!   (sub2_poisson: the satellites inside as Plummer points, the others through the
+    !!   boundary and the particle density); outside it replaces their softened RAMSES
+    !!   (PM) force in fsat (sub2_pm_mutual)
     allocate(asat(1:3,1:ns))
     asat = 0.0D0
     do s=1, ns
@@ -524,19 +530,18 @@ subroutine sub2_nbody_step()
                 a = a + gx
             end if
         end if
-        do t=1, ns
-            if(t == s .or. sub2_sathost(t) /= sub2_sathost(s)) cycle
-            jt  = sub2_sink_index(sub2_satid(t))
-            if(jt < 1) cycle
-            gmt = sub2_ramparam%factG*sub2_sinkarray(jt)%sink_mass
-            dst = sub2_satx(:,s) - sub2_satx(:,t)
-            dst = dst - bl*nint(dst/bl)
-            a = a - gmt*dst/(sum(dst**2) + eps**2)**1.5D0
-            if(buf(4*s) <= 0.5D0) then
+        if(buf(4*s) <= 0.5D0) then
+            do t=1, ns
+                if(t == s .or. sub2_sathost(t) /= sub2_sathost(s)) cycle
+                jt  = sub2_sink_index(sub2_satid(t))
+                if(jt < 1) cycle
+                gmt = sub2_ramparam%factG*sub2_sinkarray(jt)%sink_mass
+                dst = sub2_satx(:,s) - sub2_satx(:,t)
+                dst = dst - bl*nint(dst/bl)
                 call sub2_pm_mutual(sub2_sinkarray(jt)%sink_mass, sub2_satx(:,t), dst, apm)
-                a = a - apm
-            end if
-        end do
+                a = a - gmt*dst/(sum(dst**2) + eps**2)**1.5D0 - apm
+            end do
+        end if
         !! dynamical friction from collisionless matter (sub2_df)
         j = sub2_sink_index(sub2_satid(s))
         if(sub2_df_mode /= 0 .and. j > 0 .and. dt > 0.0D0) then
