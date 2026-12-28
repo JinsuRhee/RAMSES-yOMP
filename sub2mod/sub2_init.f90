@@ -67,7 +67,8 @@ subroutine sub2_init
     sub2_info%ntot = (sub2_nn+2)**sub2_ndim
     !! Grid box B = dx_min of RAMSES, scale 0.5^(lmax-nlevelsheld)/aexp (code unit), the
     !! cell size the sink clouds use (create_cloud_from_sink): a fixed physical length,
-    !! the finest cell at aexp = 1. Times sub2_box_factor (tests: B > L without cosmology).
+    !! the finest cell at aexp = 1. Times sub2_box_factor (1 in cosmological runs; tests of
+    !! B != L without cosmology).
     !! In cosmological runs B shrinks in code units as aexp grows; sub2_box_remap follows it.
     !! L (sub2_info%lcell): the RAMSES cell of the SUB2 level sub2_lev, the deepest level that
     !! exists (sub2_level_update; here lmax - nlevelsheld until the first coarse step).
@@ -651,9 +652,23 @@ subroutine sub2_init_readparam()
         call sub2_cleanstop()
     end if
 
-    if(sub2_box_factor <= 0.0D0 .or. sub2_box_factor >= 2.0D0) then
+    !! Box B = sub2_box_factor x the finest RAMSES cell at aexp = 1. Cosmological runs: 1
+    !! (B/L at the deepest level already varies with aexp, about 0.65-1.7; another factor
+    !! makes the grids wait, with no SUB2 accretion or feedback, or stops the run with
+    !! B >= 2 L). Without cosmology B/L = the factor at the deepest level: below
+    !! sub2_box_minl = 0.5 the grids would wait for the whole run, at 2 no grid fits.
+    if(sub2_ramparam%cosmo) then
+        if(abs(sub2_box_factor - 1.0D0) > 1.0D-12) then
+            if(sub2_ramparam%myid .eq. 1) then
+                call sub2_log('sub2_box_factor must be 1 in cosmological runs '// &
+                    & '(box = the finest RAMSES cell at aexp = 1)', 'sub2_init_readparam')
+            end if
+            call sub2_cleanstop()
+        end if
+    else if(sub2_box_factor < sub2_box_minl .or. sub2_box_factor >= dble(sub2_nl - 1)) then
         if(sub2_ramparam%myid .eq. 1) then
-            call sub2_log('sub2_box_factor must be in (0, 2)', 'sub2_init_readparam')
+            call sub2_log('sub2_box_factor must be in [0.5, 2) without cosmology '// &
+                & '(below 0.5 the grids never run, at 2 no grid fits)', 'sub2_init_readparam')
         end if
         call sub2_cleanstop()
     end if

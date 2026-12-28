@@ -34,7 +34,11 @@ subroutine sub2_coarse()
     call sub2_updatesink()
 
     !!----- Cosmological runs: box B of fixed physical size (sub2_box_remap), then the SUB2
-    !!   level (deepest RAMSES level) and its cell L (sub2_level_update)
+    !!   level (deepest RAMSES level) and its cell L (sub2_level_update).
+    !!   aexp comes from sub2_fine_update at every SUB2 fine step; while the grids wait
+    !!   (sub2_hlev < 0 since the last coarse step) no SUB2 fine step runs, so it is
+    !!   refreshed here: B keeps shrinking in code units and a wait for B < 2 L can end
+    if(sub2_hlev < 0) call sub2_updateaexp()
     call sub2_box_remap()
     call sub2_level_update()
 

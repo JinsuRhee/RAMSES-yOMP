@@ -4,7 +4,7 @@
 !################################################################
 !! Inherit parameters from RAMSES
 subroutine sub2_init_inherit()
-    use amr_commons, only: bondi, boxlen, cooling, drag_part, t2_star, &
+    use amr_commons, only: bondi, boxlen, cooling, cosmo, drag_part, t2_star, &
          & eagn_k, eagn_t, f_ekagn, force_accretion, icoarse_max, icoarse_min, &
          & iogroupsizerep, isothermal, jetfrac, levelmin, m_refine, mad_jet, maximum_accretion, mloadagn, &
          & myid, namelist_file, ncpu, nlevelmax, nlevelsheld, no_accretion, nrestart, nvector, &
@@ -28,6 +28,7 @@ subroutine sub2_init_inherit()
     !! From amr_commons
     sub2_ramparam%lmax = nlevelmax
     sub2_ramparam%levelmin = levelmin
+    sub2_ramparam%cosmo = cosmo
     sub2_ramparam%sink_refine = sink_refine
     sub2_ramparam%mrefine_on = all(m_refine(levelmin:nlevelmax-1) > -1.0D0)
     !! Accretion switches of RAMSES (sub2_accretion /= 'none' replaces the accretion of
@@ -1317,13 +1318,25 @@ end function sub2_sink_role
 !!     a face between two children of one parent is dropped (inside the parent cell),
 !!     the others go to the parent face;
 !!   - the source marks (sub2_src, per bin) are reset.
-!! B/L < sub2_nl - 1 = 2 must hold (at most 3 cells per axis overlap a box): stop otherwise.
+!! Hook level sub2_hlev: sub2_lev while sub2_box_minl <= B/L < sub2_nl - 1 = 2, else -1
+!! (the grids wait: no fine step, no exchange):
+!!   - B < sub2_box_minl L: the deep levels do not exist yet (start of a run);
+!!   - B >= 2 L: no grid fits (a box would overlap more than 3 cells per axis).
+!!     Only cosmological runs reach it (sub2_box_factor = 1 there; without cosmology
+!!     B/L <= sub2_box_factor < 2): at high redshift, where deep comoving levels are
+!!     open while aexp is small (B is a fixed physical length). The grids wait only
+!!     while no sink SUB2 takes exists (no grid exists or would be made); with one the
+!!     run stops. The sink list is the same on every rank, so every rank decides alike.
 !!=================================================================================
 subroutine sub2_level_update()
     use amr_commons, only: levelmin, nlevelmax, numbtot
     use sub2_commons
     implicit none
-    integer :: lnew, lold, n, m, i, j, d, d1, d2, np
+    integer :: lnew, lold, n, m, i, j, d, d1, d2, np, ntake
+    real(sub2_dp) :: bl
+    logical :: big
+    logical, save :: bigold = .false.
+    integer, external :: sub2_sink_role
     integer, dimension(:,:), allocatable :: pi
     real(sub2_dp), dimension(:,:), allocatable :: pu
 
@@ -1397,23 +1410,37 @@ subroutine sub2_level_update()
     sub2_info%lcell = sub2_ramparam%scale*0.5D0**sub2_lev
     lold = sub2_hlev
     sub2_hlev = sub2_lev
-    if(sub2_info%boxlen < sub2_box_minl*sub2_info%lcell) sub2_hlev = -1
-    if(sub2_hlev /= lold .and. sub2_ramparam%myid == 1) then
-        if(sub2_hlev < 0) then
-            write(*,'(a,i3,a,f7.4,a)') ' SUBSUB sub2_level_update: level', sub2_lev, '  B/L =', &
-                & sub2_info%boxlen/sub2_info%lcell, ' < sub2_box_minl: the grids wait'
+    bl = sub2_info%boxlen/sub2_info%lcell
+    big = sub2_info%boxlen >= dble(sub2_nl - 1)*sub2_info%lcell*(1.0D0 - 1.0D-12)
+    if(big) then
+        !! B >= 2 L: wait while no sink SUB2 takes exists, else stop
+        ntake = 0
+        do j=1, sub2_ramparam%nsink
+            if(sub2_sink_role(j) /= sub2_role_none) ntake = ntake + 1
+        end do
+        if(ntake > 0) then
+            if(sub2_ramparam%myid == 1) then
+                write(*,'(a,i3,a,f7.4,a,i6)') ' SUBSUB sub2_level_update: level', sub2_lev, '  B/L =', bl, &
+                    & '  SUB2 sinks', ntake
+                call sub2_log('grid box >= 2 RAMSES cells of the SUB2 level while SUB2 sinks exist '// &
+                    & '(a deep level open at small aexp: cosmological run at high redshift)', 'sub2_level_update')
+            end if
+            call sub2_cleanstop()
+        end if
+        sub2_hlev = -1
+    else if(sub2_info%boxlen < sub2_box_minl*sub2_info%lcell) then
+        sub2_hlev = -1
+    end if
+    if((sub2_hlev /= lold .or. (sub2_hlev < 0 .and. (big .neqv. bigold))) .and. sub2_ramparam%myid == 1) then
+        if(sub2_hlev >= 0) then
+            write(*,'(a,i3,a,f7.4)') ' SUBSUB sub2_level_update: grids run at level', sub2_hlev, '  B/L =', bl
+        else if(big) then
+            write(*,'(a,i3,a,f7.4,a)') ' SUBSUB sub2_level_update: level', sub2_lev, '  B/L =', bl, &
+                & ' >= 2, no SUB2 sink yet: the grids wait'
         else
-            write(*,'(a,i3,a,f7.4)') ' SUBSUB sub2_level_update: grids run at level', sub2_hlev, '  B/L =', &
-                & sub2_info%boxlen/sub2_info%lcell
+            write(*,'(a,i3,a,f7.4,a)') ' SUBSUB sub2_level_update: level', sub2_lev, '  B/L =', bl, &
+                & ' < sub2_box_minl: the grids wait'
         end if
     end if
-    if(sub2_info%boxlen >= dble(sub2_nl - 1)*sub2_info%lcell*(1.0D0 - 1.0D-12)) then
-        if(sub2_ramparam%myid == 1) then
-            write(*,'(a,i3,a,es12.4,a,es12.4)') ' SUBSUB sub2_level_update: level', sub2_lev, '  box', &
-                & sub2_info%boxlen, '  cell', sub2_info%lcell
-            call sub2_log('grid box >= 2 RAMSES cells of the SUB2 level (sub2_box_factor too large, '// &
-                & 'or the level is not refined yet)', 'sub2_level_update')
-        end if
-        call sub2_cleanstop()
-    end if
+    bigold = big
 end subroutine sub2_level_update

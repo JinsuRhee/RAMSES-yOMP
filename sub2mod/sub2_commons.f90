@@ -192,6 +192,7 @@ module sub2_commons
         real(sub2_dp) :: boxlen
         real(sub2_dp) :: scale                  !! coarse cell size = boxlen/nx_loc (code unit)
         real(sub2_dp) :: aexp
+        logical :: cosmo = .false.              !! RAMSES cosmo: aexp grows, B keeps its physical length
         real(sub2_dp) :: factG                  !! gravitational constant (code unit), as RAMSES factG
         real(sub2_dp) :: rho_tot                !! RAMSES rho_tot: mean density subtracted in Poisson
         real(sub2_dp) :: gamma                  !! RAMSES gamma (adiabatic index)
@@ -658,9 +659,11 @@ module sub2_commons
     !!       refined to); its cell size is sub2_info%lcell. The SUB2 hooks of amr_step and
     !!       godfine1 run at this level. 0: not set yet.
     integer :: sub2_lev = 0
-    !!       sub2_hlev: the level of the hooks, sub2_lev while B >= sub2_box_minl L, else -1:
-    !!       the grids wait (no fine step, no exchange) until the deep levels exist (start
-    !!       of a run: the box is then much smaller than the cells it lies in).
+    !!       sub2_hlev: the level of the hooks, sub2_lev while sub2_box_minl L <= B < 2 L,
+    !!       else -1: the grids wait (no fine step, no exchange). B < sub2_box_minl L: until
+    !!       the deep levels exist (start of a run: the box is then much smaller than the
+    !!       cells it lies in). B >= 2 L: only while no sink SUB2 takes exists, else the run
+    !!       stops (sub2_level_update; cosmological runs at high redshift).
     integer :: sub2_hlev = -1
     real(sub2_dp), parameter :: sub2_box_minl = 0.5D0
     real(sub2_dp) :: sub2_box_aexp = 1.0D0          !! aexp of the last box size (sub2_box_remap)

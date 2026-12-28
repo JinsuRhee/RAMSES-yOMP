@@ -203,9 +203,9 @@ module sub2_parameters
     integer ::sub2_nsub_cap = 0                      ! >= 0
 
     !! Grid box: B = sub2_box_factor * dx_min of RAMSES (scale 0.5^(lmax-nlevelsheld)/aexp,
-    !! a fixed physical length). 1 for runs; > 1 tests boxes larger than the RAMSES cell
-    !! L without cosmology. B/L < 2 must hold at every SUB2 level (checked).
-    real(kind=8) ::sub2_box_factor = 1.0D0           ! (0, 2)
+    !! a fixed physical length). Cosmological runs: 1 only. Without cosmology [0.5, 2);
+    !! values other than 1 test boxes larger or smaller than the RAMSES cell L (checked).
+    real(kind=8) ::sub2_box_factor = 1.0D0           ! 1 (cosmo), [0.5, 2) (non-cosmo)
     !! Cosmological runs: the grids are remapped to the new B (code unit, it shrinks as
     !! 1/aexp) once aexp has grown by this fraction since the last remap (sub2_box_remap).
     real(kind=8) ::sub2_box_remap_tol = 0.02D0       ! > 0
