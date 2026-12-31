@@ -285,18 +285,21 @@ subroutine sub2_sync_setup(i)
     associate(g => sub2_array(i))
     g%pflux  = 0.0D0
     g%pstate = 0.0D0
-    g%pidx   = 0
+    g%pidx   = -1
     g%pface  = huge(1.0D0)
     k = sub2_sink_entry(i)
     if(k == 0) return
     call sub2_box_lattice(sub2_sinkarray(k)%sink_pos, o, g%pface)
     hl = 0.5D0*sub2_info%boxlen
+    !! every face inside the box (-B/2 < pface < B/2) is counted with the cut-cell
+    !! weights, also in the first and last interior cell (pidx 0 and N)
     do d=1, 3
         do m=1, sub2_npl
+            if(g%pface(m,d) >= hl) cycle
+            g%pidx(m,d) = 0
             do ii=1, sub2_nn
                 if((dble(ii) - 0.5D0)*sub2_info%dx - hl < g%pface(m,d)) g%pidx(m,d) = ii
             end do
-            if(g%pidx(m,d) >= sub2_nn) g%pidx(m,d) = 0
         end do
     end do
     end associate
@@ -308,10 +311,12 @@ end subroutine sub2_sync_setup
 !################################################################
 !! Transport exchange list (sub2_active; collective, every fine step after B).
 !! The faces of SUB2 whose two cells lie in different RAMSES finest cells (cell of the
-!! centre) carry transport between these cells: the box faces whose ghost lies in
-!! another cell than the interior cell (bflux, bstate), and the faces of the plane
-!! of a RAMSES face inside the box (pflux, pstate). Faces whose two sides lie in the
-!! same RAMSES cell move gas inside that cell: nothing for RAMSES. Per pair p (lower
+!! centre) carry transport between these cells: the faces of the plane of a RAMSES face
+!! inside the box (pflux, pstate; cut-cell weights, the box face flux being one of the
+!! two grid faces when the face cuts the first or last interior cell), and the box
+!! faces with a RAMSES face outside the box between the ghost centre and the box face,
+!! or on the box face (bflux, bstate). Faces whose two sides lie in the same RAMSES cell
+!! move gas inside that cell: nothing for RAMSES. Per pair p (lower
 !! cell, d; see sub2_synfs), the transport in +d through the fixed (lab) face:
 !!   F_lab = G(F) + U_lab v_frame,d,  G: Galilean transform of the frame fluxes
 !!   (rho; rho v + rho v_f; E + rho v.v_f + rho v_f^2/2), U_lab the same transform of
@@ -402,6 +407,14 @@ subroutine sub2_sync_collect()
                 li(l) = floor(xi(l)/lc) - o(l)
             end do
             if(lg(d) == li(d)) cycle
+            !! a RAMSES face inside the box (a listed plane, pidx >= 0) is counted by the
+            !! plane pass with the cut-cell weights, the box face flux being one of its two
+            !! grid faces; the box face itself carries only a face outside the box, between
+            !! the ghost centre and the box face or on the box face (plane m: lattice m-1 | m)
+            m = max(lg(d), li(d))
+            if(m >= 1 .and. m <= sub2_npl) then
+                if(g%pidx(m,d) >= 0) cycle
+            end if
             if(gi(d) > sub2_nn) then
                 lw = li;  sgn = 1.0D0                    !! ghost above: outflow is +d
             else
@@ -431,7 +444,7 @@ subroutine sub2_sync_collect()
             e1 = 1 + mod(d, 3)
             e2 = 1 + mod(d+1, 3)
             do m=1, sub2_npl
-                if(g%pidx(m,d) < 1) cycle
+                if(g%pidx(m,d) < 0) cycle
                 do l=1, nl*nl
                     r1 = mod(l-1, nl)
                     r2 = (l-1)/nl

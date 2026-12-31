@@ -60,13 +60,15 @@ module sub2_commons
         !!   pface(m,d)       : offset (from the box centre) of the m-th RAMSES cell face
         !!                      inside the box along d (sub2_box_faces), lattice m-1 | m
         !!   pidx(m,d)        : that face lies between interior indices pidx and pidx+1
-        !!                      along d (0: no such face inside the box)
+        !!                      along d (0 or N: in the first or last interior cell, on
+        !!                      the box face side of its centre; -1: no such face inside
+        !!                      the box)
         !!   pflux(:,l,m,d), pstate(:,l,m,d) : flux x dt x area and face state x dt x area
         !!                      summed over the SUB2 faces on that plane, per lateral
         !!                      RAMSES cell l = 1 + r_e1 + nl r_e2 (the other two dims)
         real(sub2_dp), dimension(:,:), allocatable :: bstate
         real(sub2_dp), dimension(1:sub2_npl,1:3) :: pface = 0.0D0
-        integer, dimension(1:sub2_npl,1:3) :: pidx = 0
+        integer, dimension(1:sub2_npl,1:3) :: pidx = -1
         real(sub2_dp), dimension(1:5,1:sub2_nl**2,1:sub2_npl,1:3) :: pflux = 0.0D0, pstate = 0.0D0
 
         !! Live modes, sub2_bc_tinterp (sub2_set_ghost_live, sub2_ghost_state):

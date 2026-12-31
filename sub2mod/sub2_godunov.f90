@@ -422,18 +422,21 @@ subroutine sub2_godunov(sind, dt)
         !$omp end do
 
         !! active mode: flux and face state through the RAMSES cell faces inside the box
-        !! (plane m between the interior indices pidx(m,d) and pidx(m,d)+1), per lateral
-        !! RAMSES cell l = 1 + r_e1 + nl r_e2
+        !! (plane m between the interior indices pidx(m,d) and pidx(m,d)+1; pidx 0 or N:
+        !! in the first or last interior cell, -1: no face), per lateral RAMSES cell
+        !! l = 1 + r_e1 + nl r_e2
         if(lsync) then
             !$omp single
             e1 = 1 + mod(d, 3)
             e2 = 1 + mod(d+1, 3)
             do mp=1, sub2_npl
                 ip = sub2_array(sind)%pidx(mp,d)
-                if(ip < 1 .or. ip >= nn) cycle
+                if(ip < 0) cycle
                 !! along d: the RAMSES face lies in grid cell ic0 (ip or ip+1), part wd of it
                 !! below; the restriction splits ic0 the same way, so the transport that
-                !! matches it is (1 - wd) F(lower face of ic0) + wd F(upper face of ic0)
+                !! matches it is (1 - wd) F(lower face of ic0) + wd F(upper face of ic0),
+                !! the box face flux when ic0 is the first (lower face) or the last (upper
+                !! face) interior cell
                 xf = dble(ip)*dx - 0.5D0*sub2_info%boxlen
                 if(sub2_array(sind)%pface(mp,d) <= xf) then
                     ic0 = ip
